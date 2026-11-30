@@ -3,7 +3,7 @@ import Foundation
 /// Deterministic state machine. Call advance with the current contacts at timer deadlines
 /// to trigger a stationary long press.
 public struct GestureEngine {
-    private enum Mode { case idle, single, drag, longPress, pair, three, multi }
+    private enum Mode { case idle, single, drag, pair, three, multi }
     private var mode: Mode = .idle
     private var startTime = 0.0
     private var start = Point(x: 0, y: 0)
@@ -24,7 +24,6 @@ public struct GestureEngine {
     private var swipeFired = false
     private var dragID: Int?
     private var pendingMove: Point?
-    private var confirmedMove = false
     private var pairInitial: [Int: Point] = [:]
     private var pairTapValid = false
     private var pendingPairTap = false
@@ -40,12 +39,6 @@ public struct GestureEngine {
     private var clickCount = 1
     private var lastTime = -Double.infinity
     private var activeIDs: Set<Int> = []
-    public func longPressProgress(at time: Double) -> (Point, Double)? {
-        guard mode == .single, pendingMove == nil else { return nil }
-        let elapsed = time - startTime
-        guard elapsed >= 0.2, elapsed < settings.longPressDuration else { return nil }
-        return (last, min(1, (elapsed - 0.2) / max(0.001, settings.longPressDuration - 0.2)))
-    }
     public var settings: GestureSettings
     public init(settings: GestureSettings = .init()) { self.settings = settings }
 
@@ -148,7 +141,14 @@ public struct GestureEngine {
                 return [.momentumEnd]
             }
             switch mode {
-            case .single where !confirmedMove && frame.time - startTime <= settings.tapMaximumDuration && distanceMM(start, last) <= settings.movementTolerance:
+            case .single where pendingMove != nil:
+                let end = pendingMove!
+                events = [.move(start), .buttonDown(start, button: 0, clickCount: 1), .move(end), .buttonUp(end, button: 0, clickCount: 1)]
+                lastTap = nil; pendingMove = nil
+            case .single where frame.time - startTime >= settings.longPressDuration:
+                events = [.move(last), .buttonDown(last, button: 1, clickCount: 1), .buttonUp(last, button: 1, clickCount: 1)]
+                lastTap = nil
+            case .single where frame.time - startTime <= settings.tapMaximumDuration && distanceMM(start, last) <= settings.movementTolerance:
                 let count = lastTap.map { frame.time - $0.0 <= settings.doubleTapInterval && distanceMM($0.1, last) <= settings.doubleTapDistance ? 2 : 1 } ?? 1
                 let clickPoint = count == 2 ? (lastTap?.1 ?? last) : last
                 events = [.move(clickPoint), .buttonDown(clickPoint, button: 0, clickCount: count), .buttonUp(clickPoint, button: 0, clickCount: count)]
@@ -228,23 +228,20 @@ public struct GestureEngine {
         let point = touches[0].position
         switch mode {
         case .idle:
-            mode = .single; dragID = touches[0].id; pendingMove = nil; confirmedMove = false; startTime = frame.time; start = point; last = point
+            mode = .single; dragID = touches[0].id; pendingMove = nil; startTime = frame.time; start = point; last = point
             return []
         case .single:
             if interruptedVelocity != nil { last = point; return [] }
             if !frame.isTimer && distanceMM(start, point) > settings.movementTolerance {
-                if pendingMove != nil { confirmedMove = true }
                 pendingMove = point
-            } else if !frame.isTimer {
-                last = point; pendingMove = nil; confirmedMove = false
+            } else if !frame.isTimer && pendingMove != nil {
+                pendingMove = point
+            } else if !frame.isTimer && pendingMove == nil {
+                last = point
             }
-            if confirmedMove, let pendingMove, frame.time - startTime >= settings.secondFingerGracePeriod {
-                last = pendingMove; mode = .drag; clickCount = 1; lastTap = nil; self.pendingMove = nil; confirmedMove = false
+            if let pendingMove, frame.time - startTime >= settings.secondFingerGracePeriod {
+                last = pendingMove; mode = .drag; clickCount = 1; lastTap = nil; self.pendingMove = nil
                 return [.move(start), .buttonDown(start, button: 0, clickCount: 1), .move(pendingMove)]
-            }
-            if pendingMove == nil && frame.time - startTime >= settings.longPressDuration {
-                mode = .longPress; lastTap = nil
-                return [.move(point), .buttonDown(point, button: 1, clickCount: 1), .buttonUp(point, button: 1, clickCount: 1)]
             }
         case .drag: last = point; return [.move(point)]
         case .pair:
@@ -280,7 +277,7 @@ public struct GestureEngine {
         else if (mode == .pair && pairKind == .scroll) || (mode == .multi && pendingMomentum) { events = [.scrollEnd] }
         else if momentum != nil || interruptedVelocity != nil { events = [.momentumEnd] }
         else { events = [] }
-        mode = .idle; lastTap = nil; activeIDs = []; momentum = nil; interruptedVelocity = nil; pendingMomentum = false; confirmedMove = false; pendingPairTap = false
+        mode = .idle; lastTap = nil; activeIDs = []; momentum = nil; interruptedVelocity = nil; pendingMomentum = false; pendingPairTap = false
         return events
     }
 }

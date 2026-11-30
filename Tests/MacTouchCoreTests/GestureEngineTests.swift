@@ -20,11 +20,12 @@ final class GestureEngineTests: XCTestCase {
         _ = engine.advance(frame(0.2, nearby))
         XCTAssertEqual(engine.advance(frame(0.3)), [.move(a), .buttonDown(a, button: 0, clickCount: 2), .buttonUp(a, button: 0, clickCount: 2)])
     }
-    func testSingleBadPositionBeforeLiftDoesNotStartDrag() {
+    func testMoveBeforeGraceStartsAndReleasesDragOnLift() {
         var engine = GestureEngine()
+        let b = Point(x: 0.5, y: 0.3)
         _ = engine.advance(frame(0, a))
-        XCTAssertEqual(engine.advance(frame(0.1, Point(x: 0.5, y: 0.3))), [])
-        XCTAssertEqual(engine.advance(frame(0.15)), [.move(a), .buttonDown(a, button: 0, clickCount: 1), .buttonUp(a, button: 0, clickCount: 1)])
+        XCTAssertEqual(engine.advance(frame(0.1, b)), [])
+        XCTAssertEqual(engine.advance(frame(0.15)), [.move(a), .buttonDown(a, button: 0, clickCount: 1), .move(b), .buttonUp(b, button: 0, clickCount: 1)])
     }
     func testDragAndCancellationAlwaysReleaseButton() {
         var engine = GestureEngine()
@@ -39,13 +40,22 @@ final class GestureEngineTests: XCTestCase {
     func testLongPressAndTwoFingerTap() {
         var engine = GestureEngine()
         _ = engine.advance(frame(0, a))
-        XCTAssertEqual(engine.advance(frame(0.7, a)), [.move(a), .buttonDown(a, button: 1, clickCount: 1), .buttonUp(a, button: 1, clickCount: 1)])
-        XCTAssertEqual(engine.advance(frame(0.8)), [])
+        XCTAssertEqual(engine.advance(frame(0.7, a)), [])
+        XCTAssertEqual(engine.advance(frame(0.8)), [.move(a), .buttonDown(a, button: 1, clickCount: 1), .buttonUp(a, button: 1, clickCount: 1)])
         let b = Point(x: 0.4, y: 0.3), center = Point(x: 0.30000000000000004, y: 0.3)
         _ = engine.advance(frame(1, a, b))
         _ = engine.advance(frame(1.09, a, b))
         XCTAssertEqual(engine.advance(frame(1.1, a)), [])
         XCTAssertEqual(engine.advance(frame(1.2)), [.move(center), .buttonDown(center, button: 1, clickCount: 1), .buttonUp(center, button: 1, clickCount: 1)])
+    }
+    func testHoldThenDragNeverRightClicks() {
+        var engine = GestureEngine()
+        let b = Point(x: 0.24, y: 0.3), c = Point(x: 0.28, y: 0.3)
+        XCTAssertEqual(engine.advance(frame(0, a)), [])
+        XCTAssertEqual(engine.advance(frame(0.7, a)), [])
+        XCTAssertEqual(engine.advance(frame(0.71, b)), [.move(a), .buttonDown(a, button: 0, clickCount: 1), .move(b)])
+        XCTAssertEqual(engine.advance(frame(0.72, c)), [.move(c)])
+        XCTAssertEqual(engine.advance(frame(0.73)), [.buttonUp(c, button: 0, clickCount: 1)])
     }
     func testPalmCancelsAndSuppressesUntilAllLift() {
         var engine = GestureEngine()

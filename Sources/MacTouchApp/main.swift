@@ -46,20 +46,6 @@ final class TouchView: NSView {
     }
 }
 
-final class ProgressRing: NSView {
-    var progress = 0.0 { didSet { needsDisplay = true } }
-    override func draw(_ dirtyRect: NSRect) {
-        let rect = bounds.insetBy(dx: 4, dy: 4)
-        NSColor.controlAccentColor.withAlphaComponent(0.2).setStroke()
-        let base = NSBezierPath(ovalIn: rect); base.lineWidth = 4; base.stroke()
-        NSColor.controlAccentColor.setStroke()
-        let path = NSBezierPath(); path.lineWidth = 4
-        path.appendArc(withCenter: NSPoint(x: bounds.midX, y: bounds.midY), radius: rect.width / 2,
-                       startAngle: 90, endAngle: 90 - 360 * progress, clockwise: true)
-        path.stroke()
-    }
-}
-
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     let source = LiveTouchSource()
@@ -88,8 +74,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var pointerAnchor: CGPoint?
     var returnGeneration = 0
     var calibration = Calibration.identity
-    var ringWindow: NSPanel?
-    var ringView: ProgressRing?
     var calibrationWindow: NSWindow?
     var calibrationTimer: Timer?
     var calibrationView: TouchView?
@@ -255,7 +239,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 guard self.previousContacts.count <= 1 else { return }
                 let time = self.lastFrameTime + elapsed
                 self.process(TouchFrame(time: time, contacts: self.previousContacts, isTimer: true))
-                self.updateRing(time: time)
             }
             if let timer { RunLoop.main.add(timer, forMode: .common) }
         } catch {
@@ -265,7 +248,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
     func disable() {
-        ringWindow?.orderOut(nil)
         calibrationTimer?.invalidate(); calibrationTimer = nil
         if let calibrationRun { try? calibrationRun.finish(result: "cancelled"); self.calibrationRun = nil }
         calibrationWindow?.close(); calibrationWindow = nil; calibrationView = nil; calibrationPoints = []
@@ -307,7 +289,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         view?.contacts = mapped
         process(transformed)
         if hadContacts && mapped.isEmpty { schedulePointerReturn() }
-        updateRing(time: frame.time)
     }
     func schedulePointerReturn() {
         guard let anchor = pointerAnchor, let lastTouchLocation = CGEvent(source: nil)?.location else { return }
@@ -319,20 +300,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: anchor, mouseButton: .left)?.post(tap: .cghidEventTap)
             self.pointerAnchor = nil
         }
-    }
-    func updateRing(time: Double) {
-        guard enabled, calibrationWindow == nil, let (point, progress) = engine.longPressProgress(at: time), let screen = targetScreen() else {
-            ringWindow?.orderOut(nil); return
-        }
-        if ringWindow == nil {
-            let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 50, height: 50), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-            panel.isOpaque = false; panel.backgroundColor = .clear; panel.hasShadow = false; panel.ignoresMouseEvents = true; panel.level = .floating
-            let ring = ProgressRing(frame: NSRect(x: 0, y: 0, width: 50, height: 50)); panel.contentView = ring
-            ringWindow = panel; ringView = ring
-        }
-        ringView?.progress = progress
-        let x = screen.frame.minX + point.x * screen.frame.width, y = screen.frame.maxY - point.y * screen.frame.height
-        ringWindow?.setFrameOrigin(NSPoint(x: x - 25, y: y - 25)); ringWindow?.orderFrontRegardless()
     }
     func process(_ frame: TouchFrame) {
         let before = engine.diagnosticState
