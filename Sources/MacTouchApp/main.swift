@@ -86,6 +86,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         status.menu = menu
         source.onFrame = { [weak self] frame in self?.handle(frame) }
         source.onError = { [weak self] error in self?.fail(error) }
+        if CommandLine.arguments.contains("--touch-test") { showTest() }
+        if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--touch-test-snapshot" {
+            showTest()
+            let start = [Contact(id: 1, position: Point(x: 0.35, y: 0.45)), Contact(id: 2, position: Point(x: 0.65, y: 0.45))]
+            let moved = [Contact(id: 1, position: Point(x: 0.35, y: 0.55)), Contact(id: 2, position: Point(x: 0.65, y: 0.55))]
+            process(TouchFrame(time: 0, contacts: start))
+            process(TouchFrame(time: 0.1, contacts: moved))
+            view?.contacts = moved
+            let path = CommandLine.arguments[2]
+            DispatchQueue.main.async { [weak self] in
+                guard let view = self?.view, let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { exit(1) }
+                view.cacheDisplay(in: view.bounds, to: bitmap)
+                guard let data = bitmap.representation(using: .png, properties: [:]) else { exit(1) }
+                do { try data.write(to: URL(fileURLWithPath: path)) } catch { exit(1) }
+                NSApp.terminate(nil)
+            }
+        }
     }
     func applicationWillTerminate(_ notification: Notification) { disable() }
     @objc func toggle() { enabled ? disable() : enable() }
