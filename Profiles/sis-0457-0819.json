@@ -1,0 +1,29 @@
+{
+  "name": "SiS HID Touch Controller",
+  "vendorID": 1111,
+  "productID": 2073,
+  "maximumContacts": 10,
+  "deviceModeReportID": 7,
+  "gestures": {
+    "tapMaximumDuration": 0.6,
+    "doubleTapInterval": 0.4,
+    "longPressDuration": 0.6,
+    "movementTolerance": 2.0,
+    "doubleTapDistance": 5.0,
+    "twoFingerTapMaximumDuration": 0.3,
+    "scrollThreshold": 1.5,
+    "pinchThreshold": 4.5,
+    "momentumDecay": 2.002,
+    "momentumMinimumSpeed": 10.0,
+    "momentumReleaseWindow": 0.08,
+    "displayWidthMM": 345.0,
+    "displayHeightMM": 194.0,
+    "displayWidthPoints": 1920.0,
+    "displayHeightPoints": 1080.0,
+    "threeFingerSwipeMM": 20.0,
+    "threeFingerSwipeDuration": 0.6,
+    "momentumStartSpeed": 150.0,
+    "multiTouchSmoothing": 0.75
+  },
+  "nativeMouseFilter": true
+}
