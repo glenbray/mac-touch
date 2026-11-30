@@ -44,6 +44,7 @@ public struct GestureSettings: Codable {
     public var doubleTapInterval = 0.4
     public var longPressDuration = 0.6
     public var movementTolerance = 2.0
+    public var secondFingerGracePeriod = 0.18
     public var doubleTapDistance = 5.0
     public var twoFingerTapMaximumDuration = 0.3
     public var scrollThreshold = 1.5
@@ -60,7 +61,7 @@ public struct GestureSettings: Codable {
     public var displayWidthPoints = 1920.0
     public var displayHeightPoints = 1080.0
     public init() {}
-    private enum CodingKeys: String, CodingKey { case tapMaximumDuration, doubleTapInterval, longPressDuration, movementTolerance, doubleTapDistance, twoFingerTapMaximumDuration, scrollThreshold, pinchThreshold, momentumDecay, momentumMinimumSpeed, momentumStartSpeed, momentumReleaseWindow, multiTouchSmoothing, threeFingerSwipeMM, threeFingerSwipeDuration, displayWidthMM, displayHeightMM, displayWidthPoints, displayHeightPoints }
+    private enum CodingKeys: String, CodingKey { case tapMaximumDuration, doubleTapInterval, longPressDuration, movementTolerance, secondFingerGracePeriod, doubleTapDistance, twoFingerTapMaximumDuration, scrollThreshold, pinchThreshold, momentumDecay, momentumMinimumSpeed, momentumStartSpeed, momentumReleaseWindow, multiTouchSmoothing, threeFingerSwipeMM, threeFingerSwipeDuration, displayWidthMM, displayHeightMM, displayWidthPoints, displayHeightPoints }
     public init(from decoder: Decoder) throws {
         self.init()
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -68,6 +69,7 @@ public struct GestureSettings: Codable {
         doubleTapInterval = try values.decodeIfPresent(Double.self, forKey: .doubleTapInterval) ?? doubleTapInterval
         longPressDuration = try values.decodeIfPresent(Double.self, forKey: .longPressDuration) ?? longPressDuration
         movementTolerance = try values.decodeIfPresent(Double.self, forKey: .movementTolerance) ?? movementTolerance
+        secondFingerGracePeriod = try values.decodeIfPresent(Double.self, forKey: .secondFingerGracePeriod) ?? secondFingerGracePeriod
         doubleTapDistance = try values.decodeIfPresent(Double.self, forKey: .doubleTapDistance) ?? doubleTapDistance
         twoFingerTapMaximumDuration = try values.decodeIfPresent(Double.self, forKey: .twoFingerTapMaximumDuration) ?? twoFingerTapMaximumDuration
         scrollThreshold = try values.decodeIfPresent(Double.self, forKey: .scrollThreshold) ?? scrollThreshold

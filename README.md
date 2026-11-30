@@ -17,3 +17,5 @@ Add a JSON file to `Profiles/`, using `sis-0457-0819.json` as a template, and re
 ## Recording and replay
 
 With the app turned off and Input Monitoring allowed for the terminal, run `Scripts/record-session.sh /path/to/session.jsonl --multitouch` and follow its two-minute prompts. The script refuses to overwrite an existing file. It records the descriptor and timestamped raw HID reports, which can reveal touch positions. The recorder's mode switch is specific to the SiS controller. Replay without posting input using `swift run touch-replay /path/to/session.jsonl`. The tests include synthetic gesture sequences and a short tap captured from the SiS device; the longer hardware recording stays outside the repository.
+
+For event diagnostics, `open -W -n .build/MacTouch.app --args --record-trackpad /path/to/new-events.jsonl` records scroll and gesture event fields for 20 seconds with a listen-only event tap. Input Monitoring is required; the file may contain pointer positions and should be shared deliberately.

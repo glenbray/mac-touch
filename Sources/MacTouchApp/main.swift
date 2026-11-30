@@ -171,7 +171,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let key = "calibration-\(profile.vendorID)-\(profile.productID)-\(displayIdentity(number))"
             calibration = UserDefaults.standard.data(forKey: key).flatMap { try? JSONDecoder().decode(Calibration.self, from: $0) } ?? .identity
             enabled = true; status.button?.title = "Touch ✓"
-            timer = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in
+            timer = Timer(timeInterval: 0.01, repeats: true) { [weak self] _ in
                 guard let self, !self.previousContacts.isEmpty || self.engine.hasMomentum else { return }
                 let elapsed = ProcessInfo.processInfo.systemUptime - self.lastWallTime
                 guard self.previousContacts.count <= 1 else { return }
@@ -348,7 +348,10 @@ if CommandLine.arguments.count == 7, CommandLine.arguments[1] == "--restore-watc
     exit(0)
 }
 let app = NSApplication.shared
-if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--native-scroll-self-test" {
+if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--record-trackpad" {
+    let delegate = TrackpadRecorder(path: CommandLine.arguments[2])
+    app.delegate = delegate; app.run()
+} else if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--native-scroll-self-test" {
     let delegate = NativeScrollTestDelegate(path: CommandLine.arguments[2])
     app.delegate = delegate; app.run()
 } else if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--seize-hold" {
