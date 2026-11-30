@@ -10,6 +10,7 @@ public enum LiveTouchError: Error { case manager(Int32), notFound, ambiguous, op
 public final class LiveTouchSource {
     public private(set) var originalMode: UInt8?
     public var onFrame: ((TouchFrame) -> Void)?
+    public var onReport: ((Int, Data, Double) -> Void)?
     public var onError: ((Error) -> Void)?
     private var manager: IOHIDManager?
     private var device: IOHIDDevice?
@@ -22,6 +23,9 @@ public final class LiveTouchSource {
     private var watchdogPipe: Pipe?
     private var watchdog: Process?
     private let startTime = DispatchTime.now().uptimeNanoseconds
+    private var previousScan: Int?
+    private var previousFrameTime: Double?
+    private var previousHostTime: Double?
     public init() {}
     public func start(profile: DeviceProfile, watchdogExecutable: URL) throws {
         let vendorID = profile.vendorID, productID = profile.productID
@@ -77,6 +81,8 @@ public final class LiveTouchSource {
                 let source = Unmanaged<LiveTouchSource>.fromOpaque(context).takeUnretainedValue()
                 guard result == kIOReturnSuccess, let parser = source.parser, parser.accepts(reportID: Int(reportID)) else { return }
                 let raw = Data(bytes: report, count: length)
+                let time = Double(DispatchTime.now().uptimeNanoseconds - source.startTime) / 1_000_000_000
+                source.onReport?(Int(reportID), raw, time)
                 let payload: Data
                 if reportID == 0 { payload = raw }
                 else {
@@ -84,19 +90,31 @@ public final class LiveTouchSource {
                     payload = raw.dropFirst()
                 }
                 do {
-                    let contacts = try parser.contacts(reportID: Int(reportID), payload: payload, xAxis: source.xAxis, yAxis: source.yAxis)
-                    guard contacts.count <= source.maximumContacts else { source.onError?(LiveTouchError.malformedReport); return }
-                    let time = Double(DispatchTime.now().uptimeNanoseconds - source.startTime) / 1_000_000_000
-                    source.onFrame?(TouchFrame(time: time, contacts: contacts))
+                    let decoded = try parser.decode(reportID: Int(reportID), payload: payload, xAxis: source.xAxis, yAxis: source.yAxis)
+                    guard decoded.contacts.count <= source.maximumContacts else { source.onError?(LiveTouchError.malformedReport); return }
+                    let frameTime = source.frameTime(host: time, scan: decoded.scanTime)
+                    source.onFrame?(TouchFrame(time: frameTime, contacts: decoded.contacts, lifts: decoded.lifts, scanTime: decoded.scanTime))
                 } catch { source.onError?(error) }
             }, Unmanaged.passUnretained(self).toOpaque())
             IOHIDDeviceScheduleWithRunLoop(device, CFRunLoopGetCurrent(), CFRunLoopMode.commonModes.rawValue)
         } catch { stop(); throw error }
     }
-    public func stop() {
-        var restored = originalFeature == nil
+    private func frameTime(host: Double, scan: Int?) -> Double {
+        var result = host
+        if let scan, let previousScan, let previousFrameTime, let previousHostTime, host - previousHostTime < 0.1 {
+            let delta = (scan - previousScan + 65536) % 65536
+            if delta > 0 && delta <= 500 { result = previousFrameTime + Double(delta) * 0.0001 }
+        }
+        if let previousFrameTime { result = max(result, previousFrameTime) }
+        previousScan = scan; previousFrameTime = result; previousHostTime = host
+        return result
+    }
+    public func stop(deviceDisconnected: Bool = false) {
+        // A removed device cannot receive a restore report. Do not leave the
+        // watchdog retrying a controller that is no longer on the bus.
+        var restored = originalFeature == nil || deviceDisconnected
         if let device {
-            if var feature = originalFeature {
+            if !deviceDisconnected, var feature = originalFeature {
                 let result = IOHIDDeviceSetReport(device, kIOHIDReportTypeFeature, Int(feature[0]), &feature, feature.count)
                 restored = result == kIOReturnSuccess
                 if !restored { fputs("Could not restore device mode; watchdog will retry.\n", stderr) }
@@ -107,6 +125,7 @@ public final class LiveTouchSource {
         if restored { try? watchdogPipe?.fileHandleForWriting.write(contentsOf: Data([0x4e])) }
         try? watchdogPipe?.fileHandleForWriting.close(); watchdogPipe = nil; watchdog = nil
         buffer?.deallocate(); buffer = nil; device = nil; parser = nil; originalFeature = nil
+        previousScan = nil; previousFrameTime = nil; previousHostTime = nil
         if let manager {
             IOHIDManagerRegisterDeviceRemovalCallback(manager, nil, nil)
             IOHIDManagerUnscheduleFromRunLoop(manager, CFRunLoopGetCurrent(), CFRunLoopMode.commonModes.rawValue)

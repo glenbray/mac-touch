@@ -11,8 +11,10 @@ public struct Contact: Codable, Equatable {
     public var id: Int
     public var position: Point
     public var isPalm: Bool
-    public init(id: Int, position: Point, isPalm: Bool = false) {
-        self.id = id; self.position = position; self.isPalm = isPalm
+    public var rawX: Int?
+    public var rawY: Int?
+    public init(id: Int, position: Point, isPalm: Bool = false, rawX: Int? = nil, rawY: Int? = nil) {
+        self.id = id; self.position = position; self.isPalm = isPalm; self.rawX = rawX; self.rawY = rawY
     }
 }
 
@@ -21,13 +23,18 @@ public struct TouchFrame: Codable, Equatable {
     public var time: Double
     public var contacts: [Contact]
     public var isTimer: Bool
-    public init(time: Double, contacts: [Contact], isTimer: Bool = false) { self.time = time; self.contacts = contacts; self.isTimer = isTimer }
+    public var lifts: [Contact]?
+    public var scanTime: Int?
+    public init(time: Double, contacts: [Contact], isTimer: Bool = false, lifts: [Contact]? = nil, scanTime: Int? = nil) {
+        self.time = time; self.contacts = contacts; self.isTimer = isTimer; self.lifts = lifts; self.scanTime = scanTime
+    }
 }
 
 public enum SwipeDirection: Equatable { case left, right, up, down }
 
 public enum GestureEvent: Equatable {
     case move(Point)
+    case gestureLocation(Point)
     case buttonDown(Point, button: Int, clickCount: Int)
     case buttonUp(Point, button: Int, clickCount: Int)
     case scroll(dx: Double, dy: Double)

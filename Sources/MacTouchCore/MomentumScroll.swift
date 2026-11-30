@@ -23,4 +23,5 @@ public struct MomentumScroll {
         return event
     }
     public var isFinished: Bool { hypot(velocityX * width, velocityY * height) < minimumSpeed }
+    public var velocity: Point { Point(x: velocityX, y: velocityY) }
 }

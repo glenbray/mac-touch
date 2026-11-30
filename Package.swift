@@ -10,6 +10,7 @@ let package = Package(
         .library(name: "MacTouchInput", targets: ["MacTouchInput"]),
         .executable(name: "touch-recorder", targets: ["TouchRecorder"]),
         .executable(name: "touch-replay", targets: ["TouchReplay"]),
+        .executable(name: "panel-simulator", targets: ["PanelSimulator"]),
         .executable(name: "mac-touch", targets: ["MacTouchApp"])
     ],
     targets: [
@@ -18,8 +19,10 @@ let package = Package(
         .target(name: "MacTouchInput", dependencies: ["MacTouchCore"]),
         .executableTarget(name: "TouchRecorder"),
         .executableTarget(name: "TouchReplay", dependencies: ["MacTouchCore"]),
+        .executableTarget(name: "PanelSimulator", dependencies: ["MacTouchCore"], resources: [.process("Fixtures")]),
         .executableTarget(name: "MacTouchApp", dependencies: ["MacTouchCore", "MacTouchInput", "MacTouchOutput"]),
         .testTarget(name: "MacTouchCoreTests", dependencies: ["MacTouchCore"], resources: [.process("Fixtures")]),
+        .testTarget(name: "MacTouchInputTests", dependencies: ["MacTouchInput", "MacTouchCore"]),
         .testTarget(name: "MacTouchOutputTests", dependencies: ["MacTouchOutput"])
     ]
 )

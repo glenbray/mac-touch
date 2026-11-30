@@ -20,11 +20,12 @@ final class GestureEngineTests: XCTestCase {
         _ = engine.advance(frame(0.2, nearby))
         XCTAssertEqual(engine.advance(frame(0.3)), [.move(a), .buttonDown(a, button: 0, clickCount: 2), .buttonUp(a, button: 0, clickCount: 2)])
     }
-    func testSingleBadPositionBeforeLiftDoesNotStartDrag() {
+    func testMoveBeforeGraceStartsAndReleasesDragOnLift() {
         var engine = GestureEngine()
+        let b = Point(x: 0.5, y: 0.3)
         _ = engine.advance(frame(0, a))
-        XCTAssertEqual(engine.advance(frame(0.1, Point(x: 0.5, y: 0.3))), [])
-        XCTAssertEqual(engine.advance(frame(0.15)), [.move(a), .buttonDown(a, button: 0, clickCount: 1), .buttonUp(a, button: 0, clickCount: 1)])
+        XCTAssertEqual(engine.advance(frame(0.1, b)), [])
+        XCTAssertEqual(engine.advance(frame(0.15)), [.move(a), .buttonDown(a, button: 0, clickCount: 1), .move(b), .buttonUp(b, button: 0, clickCount: 1)])
     }
     func testDragAndCancellationAlwaysReleaseButton() {
         var engine = GestureEngine()
@@ -39,12 +40,22 @@ final class GestureEngineTests: XCTestCase {
     func testLongPressAndTwoFingerTap() {
         var engine = GestureEngine()
         _ = engine.advance(frame(0, a))
-        XCTAssertEqual(engine.advance(frame(0.7, a)), [.move(a), .buttonDown(a, button: 1, clickCount: 1), .buttonUp(a, button: 1, clickCount: 1)])
-        XCTAssertEqual(engine.advance(frame(0.8)), [])
+        XCTAssertEqual(engine.advance(frame(0.7, a)), [])
+        XCTAssertEqual(engine.advance(frame(0.8)), [.move(a), .buttonDown(a, button: 1, clickCount: 1), .buttonUp(a, button: 1, clickCount: 1)])
         let b = Point(x: 0.4, y: 0.3), center = Point(x: 0.30000000000000004, y: 0.3)
         _ = engine.advance(frame(1, a, b))
+        _ = engine.advance(frame(1.09, a, b))
         XCTAssertEqual(engine.advance(frame(1.1, a)), [])
         XCTAssertEqual(engine.advance(frame(1.2)), [.move(center), .buttonDown(center, button: 1, clickCount: 1), .buttonUp(center, button: 1, clickCount: 1)])
+    }
+    func testHoldThenDragNeverRightClicks() {
+        var engine = GestureEngine()
+        let b = Point(x: 0.24, y: 0.3), c = Point(x: 0.28, y: 0.3)
+        XCTAssertEqual(engine.advance(frame(0, a)), [])
+        XCTAssertEqual(engine.advance(frame(0.7, a)), [])
+        XCTAssertEqual(engine.advance(frame(0.71, b)), [.move(a), .buttonDown(a, button: 0, clickCount: 1), .move(b)])
+        XCTAssertEqual(engine.advance(frame(0.72, c)), [.move(c)])
+        XCTAssertEqual(engine.advance(frame(0.73)), [.buttonUp(c, button: 0, clickCount: 1)])
     }
     func testPalmCancelsAndSuppressesUntilAllLift() {
         var engine = GestureEngine()
@@ -64,6 +75,16 @@ final class GestureEngineTests: XCTestCase {
         XCTAssertEqual(value, 0.5, accuracy: 1e-9)
 
     }
+    func testUnevenPinchDoesNotPrematurelyBecomeScroll() {
+        var engine = GestureEngine()
+        let fixed = Point(x: 0.3, y: 0.5)
+        _ = engine.advance(frame(0, fixed, Point(x: 0.5, y: 0.5)))
+        let early = engine.advance(frame(0.1, fixed, Point(x: 0.52, y: 0.5)))
+        XCTAssertFalse(early.contains { if case .scroll = $0 { return true }; return false })
+        let later = engine.advance(frame(0.2, fixed, Point(x: 0.56, y: 0.5)))
+        XCTAssertTrue(later.contains { if case .magnify = $0 { return true }; return false })
+        XCTAssertFalse(later.contains { if case .scroll = $0 { return true }; return false })
+    }
     func testScrollMomentumStartsAfterBothFingersLiftAndStopsOnTouch() {
         var engine = GestureEngine()
         let b = Point(x: 0.4, y: 0.3)
@@ -75,10 +96,25 @@ final class GestureEngineTests: XCTestCase {
         XCTAssertTrue(engine.hasMomentum)
         guard case let .momentum(_, dy)? = engine.advance(frame(0.14)).first else { return XCTFail("Expected momentum") }
         XCTAssertGreaterThan(dy, 0)
-        XCTAssertEqual(engine.advance(frame(0.15, c)), [.momentumEnd])
+        XCTAssertEqual(engine.advance(frame(0.15, c)), [])
         XCTAssertFalse(engine.hasMomentum)
-        let resumed = engine.advance(frame(0.16, c, d))
-        XCTAssertTrue(resumed.contains { if case .move = $0 { return true }; return false }, "The contact that stops momentum must start a new gesture")
+        XCTAssertFalse(engine.advance(frame(0.16, c, d)).contains(.momentumEnd))
+        let next = engine.advance(frame(0.17, Point(x: 0.2, y: 0.41), Point(x: 0.4, y: 0.41)))
+        XCTAssertTrue(next.contains { if case .scroll = $0 { return true }; return false })
+        XCTAssertFalse(next.contains(.scrollEnd))
+    }
+    func testRepeatedFlickAddsVelocityAndReverseChangesDirection() {
+        func speed(secondDirection: Double) -> Double {
+            var engine = GestureEngine()
+            func pair(_ t: Double, _ y: Double) -> TouchFrame { frame(t, Point(x: 0.2, y: y), Point(x: 0.4, y: y)) }
+            _ = engine.advance(pair(0, 0.3)); _ = engine.advance(pair(0.1, 0.4)); _ = engine.advance(frame(0.11))
+            _ = engine.advance(frame(0.12)); _ = engine.advance(pair(0.13, 0.4))
+            _ = engine.advance(pair(0.23, 0.4 + secondDirection * 0.1)); _ = engine.advance(frame(0.24))
+            guard case let .momentum(_, dy)? = engine.advance(frame(0.25)).first else { return 0 }
+            return dy
+        }
+        XCTAssertGreaterThan(speed(secondDirection: 1), 0.015)
+        XCTAssertLessThan(speed(secondDirection: -1), 0)
     }
     func testThreeFingerSwipeAndPalmSuppression() {
         var engine = GestureEngine()
@@ -115,8 +151,8 @@ final class GestureEngineTests: XCTestCase {
             events += engine.advance(frame(delay + 0.08))
             XCTAssertTrue(events.contains { if case .scroll = $0 { return true }; return false })
             XCTAssertFalse(events.contains { if case .buttonDown = $0 { return true }; if case .buttonUp = $0 { return true }; return false })
-            guard let firstScroll = events.firstIndex(where: { if case .scroll = $0 { return true }; return false }), let end = events.firstIndex(of: .scrollEnd) else { return XCTFail("Missing scroll phases") }
-            XCTAssertFalse(events[firstScroll...end].contains { if case .move = $0 { return true }; return false })
+            guard let firstScroll = events.firstIndex(where: { if case .scroll = $0 { return true }; return false }) else { return XCTFail("Missing scroll") }
+            XCTAssertFalse(events[firstScroll...].contains { if case .move = $0 { return true }; return false })
         }
     }
     func testFlickAndSlowDragHaveEqualTouchDistanceButDifferentMomentum() {
@@ -141,6 +177,7 @@ final class GestureEngineTests: XCTestCase {
         let fast = run(duration: 0.1), slow = run(duration: 2.0)
         XCTAssertEqual(fast.0, -0.1, accuracy: 1e-9)
         XCTAssertEqual(slow.0, -0.1, accuracy: 1e-9)
+        XCTAssertEqual(slow.1, 0, accuracy: 1e-9)
         XCTAssertGreaterThan(abs(fast.1), abs(slow.1) + 0.1)
     }
 }

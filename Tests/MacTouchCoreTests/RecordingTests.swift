@@ -9,6 +9,22 @@ final class RecordingTests: XCTestCase {
         let point = Point(x: 1766.0 / 4095.0, y: 2174.0 / 4095.0)
         XCTAssertEqual(events, [.move(point), .buttonDown(point, button: 0, clickCount: 1), .buttonUp(point, button: 0, clickCount: 1)])
     }
+    func testRecordedDoubleTapTimingReplaysAsLeftDoubleClick() throws {
+        let url = try XCTUnwrap(Bundle.module.url(forResource: "sis-captured-tap", withExtension: "jsonl"))
+        let captured = try Recording(contents: Data(contentsOf: url))
+        let down = captured.reports[0].data, up = captured.reports[1].data
+        // Durations and gap from a hardware double tap; positions use the existing
+        // anonymized tap fixture. The second lift must not become a right click.
+        let header = try JSONEncoder().encode(captured.device)
+        let reports = [(0, down), (109_000_000, up), (178_000_000, down), (254_000_000, up)]
+        let lines = try reports.map { time, data in
+            try JSONEncoder().encode(RecordedReport(elapsedNanoseconds: UInt64(time), reportID: 16, data: data))
+        }
+        let bytes = ([header] + lines).reduce(into: Data()) { $0.append($1); $0.append(10) }
+        let events = try replay(Recording(contents: bytes), reportIncludesID: true).map(\.event)
+        let point = Point(x: 1766.0 / 4095.0, y: 2174.0 / 4095.0)
+        XCTAssertEqual(events, [.move(point), .buttonDown(point, button: 0, clickCount: 1), .buttonUp(point, button: 0, clickCount: 1), .move(point), .buttonDown(point, button: 0, clickCount: 2), .buttonUp(point, button: 0, clickCount: 2)])
+    }
     func testSyntheticSiSRecordingReplaysTap() throws {
         let url = try XCTUnwrap(Bundle.module.url(forResource: "sis-descriptor", withExtension: "bin"))
         let descriptor = try Data(contentsOf: url).base64EncodedString()

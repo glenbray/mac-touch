@@ -12,6 +12,7 @@ do {
         let name: String
         switch item.event {
         case .move: name = "move"
+        case .gestureLocation: name = "gestureLocation"
         case .buttonDown(_, let button, _): name = button == 1 ? "right-down" : "left-down"
         case .buttonUp(_, let button, _): name = button == 1 ? "right-up" : "left-up"
         case .scroll: name = "scroll"

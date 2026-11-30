@@ -23,7 +23,5 @@ func runRestoreWatchdog(vendorID: Int, productID: Int, feature: [UInt8]) {
         }
         Thread.sleep(forTimeInterval: 0.1)
     }
-    let alert = NSAlert(); alert.messageText = "Reconnect the touch display"
-    alert.informativeText = "mac-touch could not restore the controller's original mode after stopping. Disconnect and reconnect its USB-C cable."
-    alert.runModal()
+    fputs("mac-touch could not restore the controller's original mode after stopping.\n", stderr)
 }
