@@ -10,6 +10,7 @@ public enum LiveTouchError: Error { case manager(Int32), notFound, ambiguous, op
 public final class LiveTouchSource {
     public private(set) var originalMode: UInt8?
     public var onFrame: ((TouchFrame) -> Void)?
+    public var onReport: ((Int, Data, Double) -> Void)?
     public var onError: ((Error) -> Void)?
     private var manager: IOHIDManager?
     private var device: IOHIDDevice?
@@ -77,6 +78,8 @@ public final class LiveTouchSource {
                 let source = Unmanaged<LiveTouchSource>.fromOpaque(context).takeUnretainedValue()
                 guard result == kIOReturnSuccess, let parser = source.parser, parser.accepts(reportID: Int(reportID)) else { return }
                 let raw = Data(bytes: report, count: length)
+                let time = Double(DispatchTime.now().uptimeNanoseconds - source.startTime) / 1_000_000_000
+                source.onReport?(Int(reportID), raw, time)
                 let payload: Data
                 if reportID == 0 { payload = raw }
                 else {
@@ -86,7 +89,6 @@ public final class LiveTouchSource {
                 do {
                     let contacts = try parser.contacts(reportID: Int(reportID), payload: payload, xAxis: source.xAxis, yAxis: source.yAxis)
                     guard contacts.count <= source.maximumContacts else { source.onError?(LiveTouchError.malformedReport); return }
-                    let time = Double(DispatchTime.now().uptimeNanoseconds - source.startTime) / 1_000_000_000
                     source.onFrame?(TouchFrame(time: time, contacts: contacts))
                 } catch { source.onError?(error) }
             }, Unmanaged.passUnretained(self).toOpaque())

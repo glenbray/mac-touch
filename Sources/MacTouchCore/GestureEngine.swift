@@ -31,6 +31,10 @@ public struct GestureEngine {
     private var scrollSamples: [(Double, Point)] = []
     private var pendingMomentum = false
     private var momentum: MomentumScroll?
+    private var interruptedVelocity: Point?
+    public var diagnosticState: String {
+        "mode=\(mode) pair=\(String(describing: pairKind)) momentum=\(momentum != nil) interrupted=\(interruptedVelocity != nil) pending=\(pendingMomentum)"
+    }
     public var hasMomentum: Bool { momentum != nil }
     private var clickCount = 1
     private var lastTime = -Double.infinity
@@ -83,11 +87,10 @@ public struct GestureEngine {
             if motion.isFinished { output.append(.momentumEnd) }
             return output
         }
-        if !touches.isEmpty, momentum != nil {
-            momentum = nil
-            // Suppress the contact that stops inertia until every finger lifts.
-            mode = .multi; activeIDs = Set(touches.map(\.id)); pendingPairTap = false
-            return [.momentumEnd]
+        if !touches.isEmpty, var motion = momentum {
+            _ = motion.advance(to: frame.time)
+            interruptedVelocity = motion.velocity
+            momentum = nil; mode = .idle; activeIDs = []; pendingPairTap = false
         }
         let ids = Set(touches.map(\.id))
         // A replaced contact cannot continue a held button or become a tap.
@@ -139,6 +142,10 @@ public struct GestureEngine {
         }
         if touches.isEmpty {
             var events: [GestureEvent] = []
+            if interruptedVelocity != nil && mode != .pair {
+                interruptedVelocity = nil; mode = .idle; activeIDs = []
+                return [.momentumEnd]
+            }
             switch mode {
             case .single where !confirmedMove && frame.time - startTime <= settings.tapMaximumDuration && distanceMM(start, last) <= settings.movementTolerance:
                 let count = lastTap.map { frame.time - $0.0 <= settings.doubleTapInterval && distanceMM($0.1, last) <= settings.doubleTapDistance ? 2 : 1 } ?? 1
@@ -167,11 +174,12 @@ public struct GestureEngine {
                 let center = rawCenter, distance = rawDistance
                 filteredCenter = center; filteredDistance = distance
                 let firstTime = mode == .single ? startTime : frame.time
-                let events = cancel()
+                let continuing = interruptedVelocity != nil
+                let events = continuing ? [] : cancel()
                 mode = .pair; activeIDs = ids; startTime = firstTime; start = center; last = center
                 trackedPair = touches; pairLastBothTime = frame.time
                 pairInitial = Dictionary(uniqueKeysWithValues: touches.map { ($0.id, $0.position) }); pairTapValid = true; pendingPairTap = false
-                pairDistance = distance; pairStartDistance = distance; pairTime = frame.time; scrollVelocity = Point(x: 0, y: 0); scrollSamples = [(frame.time, center)]; pendingMomentum = false; pairMoved = false; pairKind = nil; lastTap = nil
+                pairDistance = distance; pairStartDistance = distance; pairTime = frame.time; scrollVelocity = Point(x: 0, y: 0); scrollSamples = [(frame.time, center)]; pendingMomentum = false; pairMoved = continuing; pairKind = continuing ? .scroll : nil; lastTap = nil
                 return events + [.move(center)]
             }
             let alpha = min(1, max(0.01, settings.multiTouchSmoothing))
@@ -222,6 +230,7 @@ public struct GestureEngine {
             mode = .single; dragID = touches[0].id; pendingMove = nil; confirmedMove = false; startTime = frame.time; start = point; last = point
             return []
         case .single:
+            if interruptedVelocity != nil { last = point; return [] }
             if !frame.isTimer && distanceMM(start, point) > settings.movementTolerance {
                 if pendingMove != nil { confirmedMove = true }
                 pendingMove = point
@@ -252,10 +261,14 @@ public struct GestureEngine {
         hypot((a.x - b.x) * settings.displayWidthMM, (a.y - b.y) * settings.displayHeightMM)
     }
     private mutating func beginMomentum(at time: Double) {
-        defer { pendingMomentum = false }
+        defer { pendingMomentum = false; interruptedVelocity = nil }
         guard pendingMomentum, time - pairTime <= settings.momentumReleaseWindow,
               hypot(scrollVelocity.x * settings.displayWidthPoints, scrollVelocity.y * settings.displayHeightPoints) >= settings.momentumStartSpeed else { return }
-        momentum = MomentumScroll(velocityX: scrollVelocity.x, velocityY: scrollVelocity.y, time: time,
+        var velocity = scrollVelocity
+        if let previous = interruptedVelocity, previous.x * velocity.x + previous.y * velocity.y > 0 {
+            velocity = Point(x: velocity.x + previous.x, y: velocity.y + previous.y)
+        }
+        momentum = MomentumScroll(velocityX: velocity.x, velocityY: velocity.y, time: time,
                                   decayPerSecond: settings.momentumDecay, minimumSpeed: settings.momentumMinimumSpeed,
                                   width: settings.displayWidthPoints, height: settings.displayHeightPoints)
     }
@@ -264,9 +277,9 @@ public struct GestureEngine {
         if mode == .drag { events = [.buttonUp(last, button: 0, clickCount: clickCount)] }
         else if mode == .pair && pairKind == .pinch { events = [.gestureEnd] }
         else if (mode == .pair && pairKind == .scroll) || (mode == .multi && pendingMomentum) { events = [.scrollEnd] }
-        else if momentum != nil { events = [.momentumEnd] }
+        else if momentum != nil || interruptedVelocity != nil { events = [.momentumEnd] }
         else { events = [] }
-        mode = .idle; lastTap = nil; activeIDs = []; momentum = nil; pendingMomentum = false; confirmedMove = false; pendingPairTap = false
+        mode = .idle; lastTap = nil; activeIDs = []; momentum = nil; interruptedVelocity = nil; pendingMomentum = false; confirmedMove = false; pendingPairTap = false
         return events
     }
 }

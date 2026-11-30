@@ -85,11 +85,25 @@ final class GestureEngineTests: XCTestCase {
         XCTAssertTrue(engine.hasMomentum)
         guard case let .momentum(_, dy)? = engine.advance(frame(0.14)).first else { return XCTFail("Expected momentum") }
         XCTAssertGreaterThan(dy, 0)
-        XCTAssertEqual(engine.advance(frame(0.15, c)), [.momentumEnd])
+        XCTAssertEqual(engine.advance(frame(0.15, c)), [])
         XCTAssertFalse(engine.hasMomentum)
-        XCTAssertEqual(engine.advance(frame(0.16, c, d)), [])
-        XCTAssertEqual(engine.advance(frame(0.17)), [], "Stopping a coast must not click")
-        XCTAssertEqual(engine.advance(frame(0.18, c)), [])
+        XCTAssertFalse(engine.advance(frame(0.16, c, d)).contains(.momentumEnd))
+        let next = engine.advance(frame(0.17, Point(x: 0.2, y: 0.41), Point(x: 0.4, y: 0.41)))
+        XCTAssertTrue(next.contains { if case .scroll = $0 { return true }; return false })
+        XCTAssertFalse(next.contains(.scrollEnd))
+    }
+    func testRepeatedFlickAddsVelocityAndReverseChangesDirection() {
+        func speed(secondDirection: Double) -> Double {
+            var engine = GestureEngine()
+            func pair(_ t: Double, _ y: Double) -> TouchFrame { frame(t, Point(x: 0.2, y: y), Point(x: 0.4, y: y)) }
+            _ = engine.advance(pair(0, 0.3)); _ = engine.advance(pair(0.1, 0.4)); _ = engine.advance(frame(0.11))
+            _ = engine.advance(frame(0.12)); _ = engine.advance(pair(0.13, 0.4))
+            _ = engine.advance(pair(0.23, 0.4 + secondDirection * 0.1)); _ = engine.advance(frame(0.24))
+            guard case let .momentum(_, dy)? = engine.advance(frame(0.25)).first else { return 0 }
+            return dy
+        }
+        XCTAssertGreaterThan(speed(secondDirection: 1), 0.015)
+        XCTAssertLessThan(speed(secondDirection: -1), 0)
     }
     func testThreeFingerSwipeAndPalmSuppression() {
         var engine = GestureEngine()

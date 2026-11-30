@@ -104,6 +104,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(withTitle: "Quit", action: #selector(quit), keyEquivalent: "q")
         status.menu = menu
         source.onFrame = { [weak self] frame in self?.handle(frame) }
+        source.onReport = { [weak self] id, data, time in self?.diagnostic?.report(id: id, data: data, time: time) }
         source.onError = { [weak self] error in
             guard let self else { return }
             if case LiveTouchError.disconnected = error { self.disable(); self.updateStartup() }
@@ -319,7 +320,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ringWindow?.setFrameOrigin(NSPoint(x: x - 25, y: y - 25)); ringWindow?.orderFrontRegardless()
     }
     func process(_ frame: TouchFrame) {
-        for event in engine.advance(frame) {
+        let before = engine.diagnosticState
+        let events = engine.advance(frame)
+        diagnostic?.transition(time: frame.time, before: before, after: engine.diagnosticState)
+        for event in events {
             switch event {
             case .move: break
             case .buttonDown(_, let button, let count):

@@ -13,13 +13,21 @@ final class TouchDiagnostic {
         let descriptor = open(path, O_WRONLY | O_CREAT | O_EXCL, S_IRUSR | S_IWUSR)
         guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         file = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
-        let types: [CGEventType] = [.leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp, .leftMouseDragged, .rightMouseDragged]
+        let types: [CGEventType] = [.leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp, .leftMouseDragged, .rightMouseDragged, .scrollWheel]
         let mask = types.reduce(CGEventMask(0)) { $0 | (1 << $1.rawValue) }
         guard let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .tailAppendEventTap, options: .listenOnly, eventsOfInterest: mask, callback: { _, type, event, context in
             guard let context else { return Unmanaged.passUnretained(event) }
             let recorder = Unmanaged<TouchDiagnostic>.fromOpaque(context).takeUnretainedValue()
             if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
                 if let tap = recorder.tap { CGEvent.tapEnable(tap: tap, enable: true) }
+            } else if type == .scrollWheel {
+                recorder.write(["kind": "scroll", "uptime": ProcessInfo.processInfo.systemUptime,
+                                "eventTimestampNanoseconds": event.timestamp,
+                                "phase": event.getIntegerValueField(.scrollWheelEventScrollPhase),
+                                "momentumPhase": event.getIntegerValueField(.scrollWheelEventMomentumPhase),
+                                "dx": event.getIntegerValueField(.scrollWheelEventPointDeltaAxis2),
+                                "dy": event.getIntegerValueField(.scrollWheelEventPointDeltaAxis1),
+                                "userData": event.getIntegerValueField(.eventSourceUserData)])
             } else {
                 recorder.write(["kind": "mouse", "uptime": ProcessInfo.processInfo.systemUptime,
                                 "eventTimestampNanoseconds": event.timestamp, "type": type.rawValue,
@@ -41,6 +49,15 @@ final class TouchDiagnostic {
     func record(_ frame: TouchFrame) {
         write(["kind": "touch", "uptime": ProcessInfo.processInfo.systemUptime,
                "contacts": frame.contacts.map { ["id": $0.id, "x": $0.position.x, "y": $0.position.y] }])
+    }
+    func report(id: Int, data: Data, time: Double) {
+        write(["kind": "hid-report", "uptime": ProcessInfo.processInfo.systemUptime,
+               "time": time, "reportID": id, "bytes": data.map { String(format: "%02x", $0) }.joined()])
+    }
+    func transition(time: Double, before: String, after: String) {
+        guard before != after else { return }
+        write(["kind": "gesture-state", "uptime": ProcessInfo.processInfo.systemUptime,
+               "time": time, "before": before, "after": after])
     }
     private func write(_ record: [String: Any]) {
         guard var data = try? JSONSerialization.data(withJSONObject: record, options: [.sortedKeys]) else { return }
