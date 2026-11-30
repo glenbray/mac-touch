@@ -8,10 +8,16 @@ final class TouchView: NSView {
     var contacts: [Contact] = [] { didSet { needsDisplay = true } }
     var label = "Waiting for touches" { didSet { needsDisplay = true } }
     var target: Point? { didSet { needsDisplay = true } }
+    var calibrationTargets: [Point] = [] { didSet { needsDisplay = true } }
     override var isFlipped: Bool { true }
     override func draw(_ dirtyRect: NSRect) {
         NSColor.windowBackgroundColor.setFill(); bounds.fill()
         label.draw(at: NSPoint(x: 20, y: 20), withAttributes: [.font: NSFont.systemFont(ofSize: 20), .foregroundColor: NSColor.labelColor])
+        for other in calibrationTargets where other != target {
+            let point = NSPoint(x: other.x * bounds.width, y: other.y * bounds.height)
+            NSColor.secondaryLabelColor.withAlphaComponent(0.45).setStroke()
+            let circle = NSBezierPath(ovalIn: NSRect(x: point.x - 12, y: point.y - 12, width: 24, height: 24)); circle.lineWidth = 2; circle.stroke()
+        }
         if let target {
             let point = NSPoint(x: target.x * bounds.width, y: target.y * bounds.height)
             NSColor.systemRed.setStroke()
@@ -66,6 +72,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var calibrationPoints: [Point] = []
     let calibrationTargets = [Point(x: 0.1, y: 0.1), Point(x: 0.9, y: 0.1), Point(x: 0.9, y: 0.9), Point(x: 0.1, y: 0.9)]
     var waitingForLift = false
+    var calibrationAwaitingFinalLift = false
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
         status.button?.title = "Touch"
@@ -86,6 +93,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         status.menu = menu
         source.onFrame = { [weak self] frame in self?.handle(frame) }
         source.onError = { [weak self] error in self?.fail(error) }
+        if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--calibration-self-test" {
+            runCalibrationSelfTest(path: CommandLine.arguments[2]); return
+        }
         if CommandLine.arguments.contains("--touch-test") { showTest() }
         if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--touch-test-snapshot" {
             showTest()
@@ -194,6 +204,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         if calibrationWindow != nil { handleCalibration(frame); return }
+        if calibrationAwaitingFinalLift {
+            if frame.contacts.isEmpty { calibrationAwaitingFinalLift = false }
+            return
+        }
         let mapped = frame.contacts.map { contact -> Contact in
             let point = calibration.map(contact.position)
             return Contact(id: contact.id, position: Point(x: min(1, max(0, point.x)), y: min(1, max(0, point.y))), isPalm: contact.isPalm)
@@ -259,25 +273,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard enabled, let screen = targetScreen() else { message("Turn touch on and select its display before calibration."); return }
         for event in engine.cancel() { try? poster?.post(event) }
         waitingForLift = !previousContacts.isEmpty
+        calibrationAwaitingFinalLift = false
         previousContacts = []; calibrationPoints = []
         let w = NSWindow(contentRect: screen.frame, styleMask: [.borderless], backing: .buffered, defer: false, screen: screen)
         w.level = .floating; w.isReleasedWhenClosed = false; w.setFrame(screen.frame, display: true)
-        let v = TouchView(frame: NSRect(origin: .zero, size: screen.frame.size)); v.label = "Lift fingers, then tap each red target"; v.target = calibrationTargets[0]
+        let v = TouchView(frame: NSRect(origin: .zero, size: screen.frame.size)); v.label = "Target 1 of 4: tap the red ring, then lift"; v.target = calibrationTargets[0]; v.calibrationTargets = calibrationTargets
         w.contentView = v; calibrationView = v; calibrationWindow = w
         w.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
+        resetCalibrationTimer()
+    }
+    func resetCalibrationTimer() {
         calibrationTimer?.invalidate()
-        calibrationTimer = Timer.scheduledTimer(withTimeInterval: 10, repeats: false) { [weak self] _ in
+        calibrationTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: false) { [weak self] _ in
             guard let self, self.calibrationWindow != nil else { return }
             self.calibrationWindow?.close(); self.calibrationWindow = nil; self.calibrationView = nil; self.calibrationPoints = []
             self.message("Calibration timed out. Try again when ready.")
         }
     }
     func handleCalibration(_ frame: TouchFrame) {
+        calibrationView?.contacts = frame.contacts
         if frame.contacts.isEmpty { waitingForLift = false; return }
         guard !waitingForLift, frame.contacts.count == 1 else { return }
         calibrationPoints.append(frame.contacts[0].position); waitingForLift = true
         if calibrationPoints.count < calibrationTargets.count {
+            calibrationView?.label = "Target \(calibrationPoints.count) accepted. Lift, then tap target \(calibrationPoints.count + 1) of 4."
             calibrationView?.target = calibrationTargets[calibrationPoints.count]
+            resetCalibrationTimer()
             return
         }
         calibrationTimer?.invalidate(); calibrationTimer = nil
@@ -287,11 +308,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 UserDefaults.standard.set(data, forKey: "calibration-\(profile.vendorID)-\(profile.productID)-\(displayIdentity(id))")
             }
             calibrationWindow?.close(); calibrationWindow = nil; calibrationView = nil; calibrationPoints = []
-            previousContacts = []
+            previousContacts = []; calibrationAwaitingFinalLift = true
         } catch {
             calibrationWindow?.close(); calibrationWindow = nil; calibrationView = nil; calibrationPoints = []
             message("Calibration failed; tap four separate targets and try again.")
         }
+    }
+    func runCalibrationSelfTest(path: String) {
+        guard let screen = NSScreen.main, let id = screenID(screen) else { exit(1) }
+        selectedDisplay = id; enabled = true
+        calibrate()
+        var counts: [Int] = []
+        for (index, target) in calibrationTargets.enumerated() {
+            let raw = Point(x: 0.1 + 0.8 * target.x, y: 0.1 + 0.8 * target.y)
+            handle(TouchFrame(time: Double(index), contacts: [Contact(id: 1, position: raw)]))
+            counts.append(calibrationPoints.count)
+            handle(TouchFrame(time: Double(index) + 0.1, contacts: []))
+        }
+        let sample = calibration.map(Point(x: 0.3, y: 0.7))
+        let passed = counts == [1, 2, 3, 0] && calibrationWindow == nil && !calibrationAwaitingFinalLift && abs(sample.x - 0.25) < 1e-6 && abs(sample.y - 0.75) < 1e-6
+        let result: [String: Any] = ["passed": passed, "acceptedCounts": counts, "mappedX": sample.x, "mappedY": sample.y]
+        guard let data = try? JSONSerialization.data(withJSONObject: result, options: [.prettyPrinted, .sortedKeys]) else { exit(1) }
+        do { try data.write(to: URL(fileURLWithPath: path)) } catch { exit(1) }
+        NSApp.terminate(nil)
     }
     @objc func showTest() {
         if window == nil {
@@ -309,7 +348,10 @@ if CommandLine.arguments.count == 7, CommandLine.arguments[1] == "--restore-watc
     exit(0)
 }
 let app = NSApplication.shared
-if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--seize-hold" {
+if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--native-scroll-self-test" {
+    let delegate = NativeScrollTestDelegate(path: CommandLine.arguments[2])
+    app.delegate = delegate; app.run()
+} else if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--seize-hold" {
     let delegate = SeizeHoldDelegate(path: CommandLine.arguments[2])
     app.delegate = delegate; app.run()
 } else if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--self-test" {

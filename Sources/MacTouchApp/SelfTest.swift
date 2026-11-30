@@ -99,3 +99,43 @@ final class SeizeHoldDelegate: NSObject, NSApplicationDelegate {
     }
     func applicationWillTerminate(_ notification: Notification) { source.stop() }
 }
+
+/// Exercises the real engine and poster against an AppKit scrolling view.
+final class NativeScrollTestDelegate: NSObject, NSApplicationDelegate {
+    let path: String
+    var window: NSWindow?
+    init(path: String) { self.path = path }
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 500, height: 400), styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        window.center(); window.isReleasedWhenClosed = false
+        let scroll = NSScrollView(frame: window.contentView!.bounds)
+        scroll.hasVerticalScroller = true; scroll.autoresizingMask = [.width, .height]
+        scroll.documentView = NSView(frame: NSRect(x: 0, y: 0, width: 480, height: 4000))
+        window.contentView = scroll; self.window = window
+        window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: 2000)); scroll.reflectScrolledClipView(scroll.contentView)
+        guard let screen = window.screen, let n = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else { exit(1) }
+        let display = CGDisplayBounds(n.uint32Value)
+        let center = CGPoint(x: display.minX + window.frame.midX - screen.frame.minX, y: display.minY + screen.frame.maxY - window.frame.midY)
+        let x = (center.x - display.minX) / display.width, y = (center.y - display.minY) / display.height
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+            let before = scroll.contentView.bounds.origin.y
+            var engine = GestureEngine(), poster = EventPoster(displayBounds: display)
+            func frame(_ time: Double, _ offset: Double) -> TouchFrame {
+                TouchFrame(time: time, contacts: [Contact(id: 1, position: Point(x: x - 0.03, y: y + offset)), Contact(id: 2, position: Point(x: x + 0.03, y: y + offset))])
+            }
+            do {
+                for frame in [frame(0, 0.1), frame(0.1, 0.06), frame(0.2, 0.02), frame(0.3, -0.02), frame(0.4, -0.06), TouchFrame(time: 0.5, contacts: [])] {
+                    for event in engine.advance(frame) { try poster.post(event) }
+                }
+            } catch { exit(1) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                let after = scroll.contentView.bounds.origin.y
+                let result: [String: Any] = ["before": before, "after": after, "passed": before != after]
+                guard let data = try? JSONSerialization.data(withJSONObject: result, options: [.prettyPrinted, .sortedKeys]) else { exit(1) }
+                do { try data.write(to: URL(fileURLWithPath: self.path)) } catch { exit(1) }
+                NSApp.terminate(nil)
+            }
+        }
+    }
+}
