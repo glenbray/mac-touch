@@ -49,6 +49,10 @@ final class TouchView: NSView {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     let source = LiveTouchSource()
+    let deviceMonitor = TouchDeviceMonitor()
+    var devicePresent = false
+    var automaticStartAttempted = false
+    var displayObserver: NSObjectProtocol?
     let defaults: UserDefaults
     let testDefaultsDomain: String?
     init(defaults: UserDefaults = .standard, testDefaultsDomain: String? = nil) {
@@ -106,7 +110,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         source.onReport = { [weak self] id, data, time in self?.diagnostic?.report(id: id, data: data, time: time) }
         source.onError = { [weak self] error in
             guard let self else { return }
-            if case LiveTouchError.disconnected = error { self.disable(); self.updateStartup() }
+            if case LiveTouchError.disconnected = error { self.disable(deviceDisconnected: true); self.deviceMonitor.refresh() }
             else { self.fail(error) }
         }
         if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--diagnose-touch" {
@@ -122,6 +126,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if CommandLine.arguments.contains("--touch-test") { showTest() }
         if testDefaultsDomain == nil && !CommandLine.arguments.contains("--diagnose-touch") {
+            displayObserver = NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
+                self?.automaticStartAttempted = false
+                self?.updateStartup()
+            }
+            deviceMonitor.onChange = { [weak self] present in self?.deviceChanged(present) }
+            do {
+                guard let directory = Bundle.main.resourceURL?.appendingPathComponent("Profiles") else { throw LiveTouchError.notFound }
+                try deviceMonitor.start(profiles: ProfileCatalog(directory: directory).profiles)
+            } catch { status.button?.title = "Touch: monitor error" }
             updateStartup()
             let startupTimer = Timer(timeInterval: 2, repeats: true) { [weak self] _ in self?.updateStartup() }
             self.startupTimer = startupTimer
@@ -146,6 +159,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     func applicationWillTerminate(_ notification: Notification) {
         startupTimer?.invalidate(); startupTimer = nil
+        if let displayObserver { NotificationCenter.default.removeObserver(displayObserver) }
+        deviceMonitor.stop()
         disable()
         if let testDefaultsDomain { defaults.removePersistentDomain(forName: testDefaultsDomain) }
     }
@@ -166,10 +181,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let access = CGPreflightListenEventAccess() && EventPoster.accessibilityGranted
         if !access { status.button?.title = "Touch: permission needed"; toggleItem?.title = "Turn On / Off — permissions needed"; return }
         toggleItem?.title = "Turn On / Off"
-        if TouchStartupPolicy.shouldStart(manuallyDisabled: false, permissionsGranted: access, active: enabled) { startTouch(automatic: true) }
+        if !devicePresent { status.button?.title = "Touch: waiting for device"; return }
+        if !automaticStartAttempted && TouchStartupPolicy.deviceAction(present: devicePresent, manuallyDisabled: false, permissionsGranted: access, active: enabled) == .start { startTouch(automatic: true) }
+    }
+    func deviceChanged(_ present: Bool) {
+        if devicePresent != present { automaticStartAttempted = false }
+        devicePresent = present
+        let action = TouchStartupPolicy.deviceAction(present: present, manuallyDisabled: defaults.bool(forKey: "touch-manually-disabled"), permissionsGranted: CGPreflightListenEventAccess() && EventPoster.accessibilityGranted, active: enabled)
+        if action == .stop { disable(deviceDisconnected: true) }
+        updateStartup()
     }
     @objc func selectDisplay(_ sender: NSMenuItem) {
         if enabled { disable() }
+        automaticStartAttempted = false
         selectedDisplay = (sender.representedObject as? NSNumber)?.uint32Value
         if let id = selectedDisplay { defaults.set(displayIdentity(id), forKey: "selected-display") }
         for item in sender.menu?.items ?? [] { item.state = item === sender ? .on : .off }
@@ -191,6 +215,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func enable() { startTouch(automatic: false) }
     func startTouch(automatic: Bool) {
         guard !enabled else { return }
+        if automatic { automaticStartAttempted = true }
         guard CGPreflightListenEventAccess() else {
             status.button?.title = "Touch: permission needed"; toggleItem?.title = "Turn On / Off — permissions needed"
             if !automatic { _ = CGRequestListenEventAccess(); message("Allow Input Monitoring for mac-touch in System Settings.") }; return
@@ -244,16 +269,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } catch {
             source.stop(); nativeMouseFilter?.stop(); nativeMouseFilter = nil; poster = nil
             status.button?.title = "Touch: waiting for device"
+            if !automatic, case LiveTouchError.notFound = error { return }
             if !automatic { message("Could not start touch input: \(error)") }
         }
     }
-    func disable() {
+    func disable(deviceDisconnected: Bool = false) {
         calibrationTimer?.invalidate(); calibrationTimer = nil
         if let calibrationRun { try? calibrationRun.finish(result: "cancelled"); self.calibrationRun = nil }
         calibrationWindow?.close(); calibrationWindow = nil; calibrationView = nil; calibrationPoints = []
         timer?.invalidate(); timer = nil
         for event in engine.cancel() { try? poster?.post(event) }
-        source.stop(); nativeMouseFilter?.stop(); nativeMouseFilter = nil
+        source.stop(deviceDisconnected: deviceDisconnected); nativeMouseFilter?.stop(); nativeMouseFilter = nil
         poster = nil; enabled = false; previousContacts = []
         returnGeneration += 1; pointerAnchor = nil
         status.button?.title = "Touch"

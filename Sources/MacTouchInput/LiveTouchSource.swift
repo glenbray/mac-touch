@@ -95,10 +95,12 @@ public final class LiveTouchSource {
             IOHIDDeviceScheduleWithRunLoop(device, CFRunLoopGetCurrent(), CFRunLoopMode.commonModes.rawValue)
         } catch { stop(); throw error }
     }
-    public func stop() {
-        var restored = originalFeature == nil
+    public func stop(deviceDisconnected: Bool = false) {
+        // A removed device cannot receive a restore report. Do not leave the
+        // watchdog retrying a controller that is no longer on the bus.
+        var restored = originalFeature == nil || deviceDisconnected
         if let device {
-            if var feature = originalFeature {
+            if !deviceDisconnected, var feature = originalFeature {
                 let result = IOHIDDeviceSetReport(device, kIOHIDReportTypeFeature, Int(feature[0]), &feature, feature.count)
                 restored = result == kIOReturnSuccess
                 if !restored { fputs("Could not restore device mode; watchdog will retry.\n", stderr) }

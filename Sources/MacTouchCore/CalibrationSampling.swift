@@ -28,4 +28,10 @@ public enum TouchStartupPolicy {
     public static func shouldStart(manuallyDisabled: Bool, permissionsGranted: Bool, active: Bool) -> Bool {
         !manuallyDisabled && permissionsGranted && !active
     }
+    public enum DeviceAction: Equatable { case start, stop, wait }
+    public static func deviceAction(present: Bool, manuallyDisabled: Bool, permissionsGranted: Bool, active: Bool) -> DeviceAction {
+        if active && !present { return .stop }
+        if present && shouldStart(manuallyDisabled: manuallyDisabled, permissionsGranted: permissionsGranted, active: active) { return .start }
+        return .wait
+    }
 }
