@@ -8,6 +8,7 @@ public enum PostingError: Error { case accessibilityRequired, unsupportedGesture
 /// Gesture events without a supported public posting API are explicitly rejected.
 public struct EventPoster {
     public static let syntheticMarker: Int64 = 0x4d544f554348
+    private static let hidSource = CGEventSource(stateID: .hidSystemState)
     public let displayBounds: CGRect
     private var heldButton: Int?
     private var gestureKind: Int64?
@@ -38,13 +39,22 @@ public struct EventPoster {
             cgEvent?.setIntegerValueField(.mouseEventClickState, value: Int64(count))
         case let .scroll(dx, dy):
             let delta = scrollDelta(dx: dx, dy: dy)
-            cgEvent = Self.scrollEvent(x: delta.0, y: delta.1, phase: scrollActive ? 2 : 1, momentum: 0)
+            guard delta != (0, 0) else { return }
+            if !scrollActive {
+                for phase: Int64 in [128, 1] {
+                    guard let start = Self.scrollEvent(x: 0, y: 0, phase: phase, momentum: 0) else { throw PostingError.cannotCreateEvent }
+                    start.location = gestureLocation; Self.mark(start); start.post(tap: .cghidEventTap)
+                }
+            }
+            cgEvent = Self.scrollEvent(x: delta.0, y: delta.1, phase: 2, momentum: 0)
             scrollActive = true
         case .scrollEnd:
+            guard scrollActive else { residualX = 0; residualY = 0; return }
             cgEvent = Self.scrollEvent(x: 0, y: 0, phase: 4, momentum: 0)
             scrollActive = false; residualX = 0; residualY = 0
         case let .momentum(dx, dy):
             let delta = scrollDelta(dx: dx, dy: dy)
+            guard delta != (0, 0) else { return }
             cgEvent = Self.scrollEvent(x: delta.0, y: delta.1, phase: 0, momentum: momentumActive ? 2 : 1)
             momentumActive = true
         case .momentumEnd:
@@ -91,8 +101,12 @@ public struct EventPoster {
         return (Int32(clamping: Int(ix)), Int32(clamping: Int(iy)))
     }
     public static func scrollEvent(x: Int32, y: Int32, phase: Int64, momentum: Int64) -> CGEvent? {
-        guard let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: y, wheel2: x, wheel3: 0) else { return nil }
+        guard let event = CGEvent(scrollWheelEvent2Source: hidSource, units: .pixel, wheelCount: 2, wheel1: y, wheel2: x, wheel3: 0) else { return nil }
         event.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+        event.setIntegerValueField(.scrollWheelEventPointDeltaAxis1, value: Int64(y))
+        event.setIntegerValueField(.scrollWheelEventPointDeltaAxis2, value: Int64(x))
+        event.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1, value: Double(y) / 10)
+        event.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis2, value: Double(x) / 10)
         event.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
         event.setIntegerValueField(.scrollWheelEventMomentumPhase, value: momentum)
         return event
