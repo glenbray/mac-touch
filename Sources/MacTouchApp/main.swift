@@ -48,6 +48,12 @@ final class ProgressRing: NSView {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     let source = LiveTouchSource()
+    let defaults: UserDefaults
+    let testDefaultsDomain: String?
+    init(defaults: UserDefaults = .standard, testDefaultsDomain: String? = nil) {
+        self.defaults = defaults; self.testDefaultsDomain = testDefaultsDomain
+        super.init()
+    }
     var engine = GestureEngine()
     var poster: EventPoster?
     var nativeMouseFilter: NativeMouseFilter?
@@ -72,6 +78,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var calibrationView: TouchView?
     var calibrationPoints: [Point] = []
     let calibrationTargets = [Point(x: 0.1, y: 0.1), Point(x: 0.9, y: 0.1), Point(x: 0.9, y: 0.9), Point(x: 0.1, y: 0.9)]
+    var calibrationCandidate: Contact?
+    var calibrationCandidateInvalid = false
     var waitingForLift = false
     var calibrationAwaitingFinalLift = false
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -81,6 +89,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(withTitle: "Turn On / Off", action: #selector(toggle), keyEquivalent: "")
         menu.addItem(withTitle: "Touch Test", action: #selector(showTest), keyEquivalent: "")
         menu.addItem(withTitle: "Calibrate", action: #selector(calibrate), keyEquivalent: "")
+        menu.addItem(withTitle: "Reset Calibration", action: #selector(resetCalibration), keyEquivalent: "")
         let screensItem = NSMenuItem(title: "Touch Display", action: nil, keyEquivalent: "")
         let screensMenu = NSMenu()
         for screen in NSScreen.screens {
@@ -123,12 +132,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
     }
-    func applicationWillTerminate(_ notification: Notification) { disable() }
+    func applicationWillTerminate(_ notification: Notification) {
+        disable()
+        if let testDefaultsDomain { defaults.removePersistentDomain(forName: testDefaultsDomain) }
+    }
     @objc func toggle() { enabled ? disable() : enable() }
     @objc func selectDisplay(_ sender: NSMenuItem) {
         if enabled { disable() }
         selectedDisplay = (sender.representedObject as? NSNumber)?.uint32Value
-        if let id = selectedDisplay { UserDefaults.standard.set(displayIdentity(id), forKey: "selected-display") }
+        if let id = selectedDisplay { defaults.set(displayIdentity(id), forKey: "selected-display") }
         for item in sender.menu?.items ?? [] { item.state = item === sender ? .on : .off }
     }
     func screenID(_ screen: NSScreen) -> UInt32? {
@@ -139,7 +151,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     func targetScreen() -> NSScreen? {
         if let selectedDisplay { return NSScreen.screens.first { screenID($0) == selectedDisplay } }
-        if let saved = UserDefaults.standard.string(forKey: "selected-display"),
+        if let saved = defaults.string(forKey: "selected-display"),
            let match = NSScreen.screens.first(where: { screen in screenID(screen).map { displayIdentity($0) == saved } ?? false }) { return match }
         if let named = NSScreen.screens.first(where: { $0.localizedName == "PM1561P" }) { return named }
         let external = NSScreen.screens.filter { screen in screenID(screen).map { CGDisplayIsBuiltin($0) == 0 } ?? false }
@@ -178,7 +190,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             engine = GestureEngine(settings: settings)
             poster = EventPoster(displayBounds: CGDisplayBounds(number))
             let key = "calibration-\(profile.vendorID)-\(profile.productID)-\(displayIdentity(number))"
-            calibration = UserDefaults.standard.data(forKey: key).flatMap { try? JSONDecoder().decode(Calibration.self, from: $0) } ?? .identity
+            let saved = defaults.data(forKey: key).flatMap { try? JSONDecoder().decode(Calibration.self, from: $0) }
+            calibration = saved.flatMap { $0.isPlausible ? $0 : nil } ?? .identity
             enabled = true; status.button?.title = "Touch ✓"
             timer = Timer(timeInterval: 0.01, repeats: true) { [weak self] _ in
                 guard let self, !self.previousContacts.isEmpty || self.engine.hasMomentum else { return }
@@ -284,7 +297,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         for event in engine.cancel() { try? poster?.post(event) }
         waitingForLift = !previousContacts.isEmpty
         calibrationAwaitingFinalLift = false
-        previousContacts = []; calibrationPoints = []
+        previousContacts = []; calibrationPoints = []; calibrationCandidate = nil; calibrationCandidateInvalid = false
         let w = NSWindow(contentRect: screen.frame, styleMask: [.borderless], backing: .buffered, defer: false, screen: screen)
         w.level = .floating; w.isReleasedWhenClosed = false; w.setFrame(screen.frame, display: true)
         let v = TouchView(frame: NSRect(origin: .zero, size: screen.frame.size)); v.label = "Target 1 of 4: tap the red ring, then lift"; v.target = calibrationTargets[0]; v.calibrationTargets = calibrationTargets
@@ -300,44 +313,81 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.message("Calibration timed out. Try again when ready.")
         }
     }
+    @objc func resetCalibration() {
+        guard let profile, let screen = targetScreen(), let id = screenID(screen) else {
+            message("Turn touch on and select its display before resetting calibration."); return
+        }
+        defaults.removeObject(forKey: "calibration-\(profile.vendorID)-\(profile.productID)-\(displayIdentity(id))")
+        calibration = .identity
+        message("Calibration reset for this display.")
+    }
     func handleCalibration(_ frame: TouchFrame) {
         calibrationView?.contacts = frame.contacts
-        if frame.contacts.isEmpty { waitingForLift = false; return }
-        guard !waitingForLift, frame.contacts.count == 1 else { return }
-        calibrationPoints.append(frame.contacts[0].position); waitingForLift = true
+        if waitingForLift {
+            if frame.contacts.isEmpty { waitingForLift = false }
+            return
+        }
+        if !frame.contacts.isEmpty {
+            guard frame.contacts.count == 1, let contact = frame.contacts.first else {
+                calibrationCandidateInvalid = true; return
+            }
+            if let candidate = calibrationCandidate, candidate.id != contact.id { calibrationCandidateInvalid = true }
+            calibrationCandidate = contact
+            return
+        }
+        guard let candidate = calibrationCandidate else {
+            calibrationCandidateInvalid = false
+            return
+        }
+        calibrationCandidate = nil
+        if calibrationCandidateInvalid {
+            calibrationCandidateInvalid = false
+            calibrationView?.label = "Use one finger for each target, then lift."
+            return
+        }
+        calibrationPoints.append(candidate.position)
         if calibrationPoints.count < calibrationTargets.count {
-            calibrationView?.label = "Target \(calibrationPoints.count) accepted. Lift, then tap target \(calibrationPoints.count + 1) of 4."
+            calibrationView?.label = "Target \(calibrationPoints.count + 1) of 4: tap the red ring, then lift"
             calibrationView?.target = calibrationTargets[calibrationPoints.count]
             resetCalibrationTimer()
             return
         }
         calibrationTimer?.invalidate(); calibrationTimer = nil
         do {
-            calibration = try Calibration.fit(device: calibrationPoints, display: calibrationTargets)
-            if let profile, let screen = targetScreen(), let id = screenID(screen), let data = try? JSONEncoder().encode(calibration) {
-                UserDefaults.standard.set(data, forKey: "calibration-\(profile.vendorID)-\(profile.productID)-\(displayIdentity(id))")
+            let fitted = try Calibration.fit(device: calibrationPoints, display: calibrationTargets)
+            if let profile, let screen = targetScreen(), let id = screenID(screen), let data = try? JSONEncoder().encode(fitted) {
+                defaults.set(data, forKey: "calibration-\(profile.vendorID)-\(profile.productID)-\(displayIdentity(id))")
             }
+            calibration = fitted
             calibrationWindow?.close(); calibrationWindow = nil; calibrationView = nil; calibrationPoints = []
-            previousContacts = []; calibrationAwaitingFinalLift = true
+            previousContacts = []; calibrationAwaitingFinalLift = false
         } catch {
             calibrationWindow?.close(); calibrationWindow = nil; calibrationView = nil; calibrationPoints = []
-            message("Calibration failed; tap four separate targets and try again.")
+            calibrationAwaitingFinalLift = false
+            message("Calibration was rejected because the touches did not match the targets. The previous calibration is still active; try again with one finger on each red ring.")
         }
     }
     func runCalibrationSelfTest(path: String) {
         guard let screen = NSScreen.main, let id = screenID(screen) else { exit(1) }
         selectedDisplay = id; enabled = true
-        calibrate()
-        var counts: [Int] = []
-        for (index, target) in calibrationTargets.enumerated() {
-            let raw = Point(x: 0.1 + 0.8 * target.x, y: 0.1 + 0.8 * target.y)
-            handle(TouchFrame(time: Double(index), contacts: [Contact(id: 1, position: raw)]))
-            counts.append(calibrationPoints.count)
-            handle(TouchFrame(time: Double(index) + 0.1, contacts: []))
+        func simulate(offset: Bool) -> (Calibration, [Int]) {
+            calibration = .identity
+            calibrate()
+            var counts: [Int] = []
+            for (index, target) in calibrationTargets.enumerated() {
+                let raw = offset ? Point(x: 0.1 + 0.8 * target.x, y: 0.1 + 0.8 * target.y) : target
+                handle(TouchFrame(time: Double(index), contacts: [Contact(id: 1, position: raw)]))
+                handle(TouchFrame(time: Double(index) + 0.1, contacts: []))
+                counts.append(calibrationPoints.count)
+            }
+            return (calibration, counts)
         }
-        let sample = calibration.map(Point(x: 0.3, y: 0.7))
-        let passed = counts == [1, 2, 3, 0] && calibrationWindow == nil && !calibrationAwaitingFinalLift && abs(sample.x - 0.25) < 1e-6 && abs(sample.y - 0.75) < 1e-6
-        let result: [String: Any] = ["passed": passed, "acceptedCounts": counts, "mappedX": sample.x, "mappedY": sample.y]
+        let (exact, exactCounts) = simulate(offset: false)
+        let (offset, offsetCounts) = simulate(offset: true)
+        let exactSample = exact.map(Point(x: 0.3, y: 0.7))
+        let offsetSample = offset.map(Point(x: 0.3, y: 0.7))
+        let passed = exactCounts == [1, 2, 3, 0] && offsetCounts == [1, 2, 3, 0] && calibrationWindow == nil && !calibrationAwaitingFinalLift && abs(exactSample.x - 0.3) < 1e-6 && abs(exactSample.y - 0.7) < 1e-6 && abs(offsetSample.x - 0.25) < 1e-6 && abs(offsetSample.y - 0.75) < 1e-6
+        let result: [String: Any] = ["passed": passed, "exactCounts": exactCounts, "offsetCounts": offsetCounts, "exactX": exactSample.x, "exactY": exactSample.y, "offsetX": offsetSample.x, "offsetY": offsetSample.y, "isolatedDefaults": testDefaultsDomain != nil]
         guard let data = try? JSONSerialization.data(withJSONObject: result, options: [.prettyPrinted, .sortedKeys]) else { exit(1) }
         do { try data.write(to: URL(fileURLWithPath: path)) } catch { exit(1) }
         NSApp.terminate(nil)
@@ -371,6 +421,8 @@ if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--record-track
     let delegate = SelfTestDelegate(path: CommandLine.arguments[2])
     app.delegate = delegate; app.run()
 } else {
-    let delegate = AppDelegate()
+    let isSelfTest = CommandLine.arguments.contains("--calibration-self-test") || CommandLine.arguments.contains("--touch-test-snapshot")
+    let domain = isSelfTest ? "org.mactouch.selftest.\(UUID().uuidString)" : nil
+    let delegate = AppDelegate(defaults: domain.flatMap { UserDefaults(suiteName: $0) } ?? .standard, testDefaultsDomain: domain)
     app.delegate = delegate; app.run()
 }
