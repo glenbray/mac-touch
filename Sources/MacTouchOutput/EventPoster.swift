@@ -14,7 +14,6 @@ public struct EventPoster {
     private var gestureKind: Int64?
     private var gestureLocation = CGPoint.zero
     private var scrollActive = false
-    private var momentumActive = false
     private var residualX = 0.0, residualY = 0.0
     public init(displayBounds: CGRect) { self.displayBounds = displayBounds }
     public static var accessibilityGranted: Bool { AXIsProcessTrusted() }
@@ -55,12 +54,11 @@ public struct EventPoster {
         case let .momentum(dx, dy):
             let delta = scrollDelta(dx: dx, dy: dy)
             guard delta != (0, 0) else { return }
-            cgEvent = Self.scrollEvent(x: delta.0, y: delta.1, phase: 0, momentum: momentumActive ? 2 : 1)
-            momentumActive = true
+            cgEvent = Self.scrollEvent(x: delta.0, y: delta.1, phase: 2, momentum: 0)
         case .momentumEnd:
-            guard momentumActive else { return }
-            cgEvent = Self.scrollEvent(x: 0, y: 0, phase: 0, momentum: 3)
-            momentumActive = false; residualX = 0; residualY = 0
+            guard scrollActive else { return }
+            cgEvent = Self.scrollEvent(x: 0, y: 0, phase: 4, momentum: 0)
+            scrollActive = false; residualX = 0; residualY = 0
         case .magnify(let amount):
             try postGesture(kind: 8, value: amount)
             return

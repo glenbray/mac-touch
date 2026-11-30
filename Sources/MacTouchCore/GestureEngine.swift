@@ -64,8 +64,9 @@ public struct GestureEngine {
         }
         if !touches.isEmpty, momentum != nil {
             momentum = nil
-            // The new contact both stops inertia and starts a fresh gesture.
-            return [.momentumEnd] + advance(frame)
+            // Suppress the contact that stops inertia until every finger lifts.
+            mode = .multi; activeIDs = Set(touches.map(\.id)); pendingPairTap = false
+            return [.momentumEnd]
         }
         let ids = Set(touches.map(\.id))
         // A replaced contact cannot continue a held button or become a tap.
@@ -82,7 +83,9 @@ public struct GestureEngine {
                     return [.move(last), .buttonDown(last, button: 1, clickCount: 1), .buttonUp(last, button: 1, clickCount: 1)]
                 }
                 pendingPairTap = false
+                let wasScrolling = pendingMomentum
                 beginMomentum(at: frame.time)
+                if wasScrolling && momentum == nil { return [.scrollEnd] }
             } else if let one = touches.first, let origin = pairInitial[one.id], distanceMM(origin, one.position) > 3 { pairTapValid = false }
             return []
         }
@@ -123,14 +126,16 @@ public struct GestureEngine {
                 lastTap = count == 2 ? nil : (frame.time, last)
             case .drag: events = [.buttonUp(last, button: 0, clickCount: clickCount)]; lastTap = nil
             case .pair where pairKind == .pinch: events = [.gestureEnd]
-            case .pair where pairKind == .scroll: events = [.scrollEnd]
+            case .pair where pairKind == .scroll: break
             case .pair where !pairMoved && pairTapValid && frame.time - startTime <= settings.twoFingerTapMaximumDuration:
                 events = [.move(last), .buttonDown(last, button: 1, clickCount: 1), .buttonUp(last, button: 1, clickCount: 1)]; lastTap = nil
             default: break
             }
             if mode == .pair && pairKind == .scroll { pendingMomentum = true }
             mode = .idle
+            let wasScrolling = pendingMomentum
             beginMomentum(at: frame.time)
+            if wasScrolling && momentum == nil { events.append(.scrollEnd) }
             return events
         }
         if touches.count == 2 {
@@ -158,11 +163,16 @@ public struct GestureEngine {
             let dx = center.x - last.x, dy = center.y - last.y
             let scale = distance - pairDistance
             if pairKind == nil {
-                let candidates: [(PairKind, Double)] = [
-                    (.scroll, distanceMM(start, filteredCenter) / max(settings.scrollThreshold, 0.000001)),
-                    (.pinch, abs(filteredDistance - pairStartDistance) / max(settings.pinchThreshold, 0.000001))
-                ]
-                if let winner = candidates.max(by: { $0.1 < $1.1 }), winner.1 >= 1 { pairKind = winner.0 }
+                let centerTravel = distanceMM(start, filteredCenter)
+                let separationTravel = abs(filteredDistance - pairStartDistance)
+                // An uneven pinch can move the centroid well before the pinch
+                // threshold. Wait for separation to resolve that ambiguity.
+                let separating = separationTravel > centerTravel * 1.4
+                if separating && separationTravel >= settings.pinchThreshold {
+                    pairKind = .pinch
+                } else if !separating && centerTravel >= settings.scrollThreshold {
+                    pairKind = .scroll
+                }
             }
             if let kind = pairKind {
                 pairMoved = true
@@ -210,7 +220,7 @@ public struct GestureEngine {
             mode = .multi
             pendingMomentum = pairKind == .scroll
             if pairKind == .pinch { return [.gestureEnd] }
-            if pairKind == .scroll { return [.scrollEnd] }
+            if pairKind == .scroll { return [] }
             pendingPairTap = !pairMoved && pairTapValid && frame.time - startTime <= settings.twoFingerTapMaximumDuration
         default: break
         }
@@ -231,7 +241,7 @@ public struct GestureEngine {
         let events: [GestureEvent]
         if mode == .drag { events = [.buttonUp(last, button: 0, clickCount: clickCount)] }
         else if mode == .pair && pairKind == .pinch { events = [.gestureEnd] }
-        else if mode == .pair && pairKind == .scroll { events = [.scrollEnd] }
+        else if (mode == .pair && pairKind == .scroll) || (mode == .multi && pendingMomentum) { events = [.scrollEnd] }
         else if momentum != nil { events = [.momentumEnd] }
         else { events = [] }
         mode = .idle; lastTap = nil; activeIDs = []; momentum = nil; pendingMomentum = false; confirmedMove = false; pendingPairTap = false

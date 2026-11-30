@@ -51,6 +51,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var engine = GestureEngine()
     var poster: EventPoster?
     var nativeMouseFilter: NativeMouseFilter?
+    var diagnostic: TouchDiagnostic?
     var filterGeneration = 0
     var timer: Timer?
     var previousContacts: [Contact] = []
@@ -93,6 +94,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         status.menu = menu
         source.onFrame = { [weak self] frame in self?.handle(frame) }
         source.onError = { [weak self] error in self?.fail(error) }
+        if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--diagnose-touch" {
+            do { diagnostic = try TouchDiagnostic(path: CommandLine.arguments[2]) }
+            catch { fputs("Could not start diagnostic: \(error)\n", stderr); NSApp.terminate(nil); return }
+            enable()
+            if !enabled { NSApp.terminate(nil); return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 20) { NSApp.terminate(nil) }
+            return
+        }
         if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--calibration-self-test" {
             runCalibrationSelfTest(path: CommandLine.arguments[2]); return
         }
@@ -194,6 +203,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         status.button?.title = "Touch"
     }
     func handle(_ frame: TouchFrame) {
+        diagnostic?.record(frame)
         filterGeneration += 1
         let generation = filterGeneration
         if !frame.contacts.isEmpty { nativeMouseFilter?.contactActive = true }
