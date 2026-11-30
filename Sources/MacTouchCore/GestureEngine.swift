@@ -9,6 +9,8 @@ public struct GestureEngine {
     private var start = Point(x: 0, y: 0)
     private var last = Point(x: 0, y: 0)
     private var lastTap: (Double, Point)?
+    private var trackedPair: [Contact] = []
+    private var pairLastBothTime = 0.0
     private var pairDistance = 0.0
     private var pairMoved = false
     private enum PairKind { case scroll, pinch }
@@ -51,6 +53,25 @@ public struct GestureEngine {
             return events
         }
         var touches = frame.contacts.sorted { $0.id < $1.id }
+        if mode == .pair && trackedPair.count == 2 {
+            if touches.count == 2 {
+                let direct = distanceMM(trackedPair[0].position, touches[0].position) + distanceMM(trackedPair[1].position, touches[1].position)
+                let crossed = distanceMM(trackedPair[0].position, touches[1].position) + distanceMM(trackedPair[1].position, touches[0].position)
+                if crossed < direct { touches.swapAt(0, 1) }
+                for index in 0..<2 { touches[index].id = trackedPair[index].id }
+                trackedPair = touches; pairLastBothTime = frame.time
+            } else if touches.count == 1 {
+                let index = distanceMM(trackedPair[0].position, touches[0].position) <= distanceMM(trackedPair[1].position, touches[0].position) ? 0 : 1
+                touches[0].id = trackedPair[index].id
+                if frame.time - pairLastBothTime <= 0.08 {
+                    let other = 1 - index
+                    let delta = Point(x: touches[0].position.x - trackedPair[index].position.x, y: touches[0].position.y - trackedPair[index].position.y)
+                    let predicted = Contact(id: trackedPair[other].id, position: Point(x: trackedPair[other].position.x + delta.x, y: trackedPair[other].position.y + delta.y))
+                    var pair = trackedPair; pair[index] = touches[0]; pair[other] = predicted
+                    trackedPair = pair; touches = pair
+                }
+            }
+        }
         if mode == .drag, frame.contacts.count <= 5, let dragID, let original = touches.first(where: { $0.id == dragID }) {
             touches = [original]
         }
@@ -148,6 +169,7 @@ public struct GestureEngine {
                 let firstTime = mode == .single ? startTime : frame.time
                 let events = cancel()
                 mode = .pair; activeIDs = ids; startTime = firstTime; start = center; last = center
+                trackedPair = touches; pairLastBothTime = frame.time
                 pairInitial = Dictionary(uniqueKeysWithValues: touches.map { ($0.id, $0.position) }); pairTapValid = true; pendingPairTap = false
                 pairDistance = distance; pairStartDistance = distance; pairTime = frame.time; scrollVelocity = Point(x: 0, y: 0); scrollSamples = [(frame.time, center)]; pendingMomentum = false; pairMoved = false; pairKind = nil; lastTap = nil
                 return events + [.move(center)]

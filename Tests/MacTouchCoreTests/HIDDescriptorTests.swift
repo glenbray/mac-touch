@@ -10,7 +10,7 @@ final class HIDDescriptorTests: XCTestCase {
     func testDecodeDigitizerContactAndLift() throws {
         let parser = try HIDTouchDescriptor(data: descriptor)
         let contacts = try parser.contacts(reportID: 16, payload: Data([1, 7, 0xff, 0x0f, 0x00, 0x00]))
-        XCTAssertEqual(contacts, [Contact(id: 7, position: Point(x: 1, y: 0))])
+        XCTAssertEqual(contacts, [Contact(id: 7, position: Point(x: 1, y: 0), rawX: 4095, rawY: 0)])
         XCTAssertEqual(try parser.contacts(reportID: 16, payload: Data([0, 7, 0xff, 0x0f, 0, 0])), [])
         XCTAssertThrowsError(try parser.contacts(reportID: 16, payload: Data([1, 7])))
     }
@@ -22,8 +22,8 @@ final class HIDDescriptorTests: XCTestCase {
         payload.replaceSubrange(6..<12, with: [1, 9, 0, 0, 0xff, 0x0f])
         payload[60] = 2
         XCTAssertEqual(try parser.contacts(reportID: 16, payload: Data(payload)), [
-            Contact(id: 3, position: Point(x: 1, y: 0)),
-            Contact(id: 9, position: Point(x: 0, y: 1))
+            Contact(id: 3, position: Point(x: 1, y: 0), rawX: 4095, rawY: 0),
+            Contact(id: 9, position: Point(x: 0, y: 1), rawX: 0, rawY: 4095)
         ])
     }
     func testRejectTruncatedDescriptor() {

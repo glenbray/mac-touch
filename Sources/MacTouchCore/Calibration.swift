@@ -20,6 +20,27 @@ public struct Calibration: Codable, Equatable {
             return (-0.35...1.35).contains(p.x) && (-0.35...1.35).contains(p.y)
         }
     }
+    /// Use all targets when possible; otherwise discard at most one outlier.
+    public static func robustFit(device: [Point], display: [Point]) throws -> (calibration: Calibration, droppedIndex: Int?) {
+        do { return (try fit(device: device, display: display), nil) }
+        catch {
+            guard device.count >= 5, device.count == display.count else { throw error }
+            var candidates: [(Calibration, Int, Double)] = []
+            for omitted in device.indices {
+                let remainingDevice = device.enumerated().filter { $0.offset != omitted }.map(\.element)
+                let remainingDisplay = display.enumerated().filter { $0.offset != omitted }.map(\.element)
+                guard let value = try? fit(device: remainingDevice, display: remainingDisplay) else { continue }
+                let outlier = value.map(device[omitted])
+                guard hypot(outlier.x - display[omitted].x, outlier.y - display[omitted].y) > 0.1 else { continue }
+                let error = zip(remainingDevice, remainingDisplay).reduce(0.0) { sum, pair in
+                    let p = value.map(pair.0); return sum + pow(p.x - pair.1.x, 2) + pow(p.y - pair.1.y, 2)
+                }
+                candidates.append((value, omitted, error))
+            }
+            guard let best = candidates.min(by: { $0.2 < $1.2 }) else { throw error }
+            return (best.0, best.1)
+        }
+    }
     public static func fit(device: [Point], display: [Point]) throws -> Calibration {
         guard device.count >= 3, device.count == display.count else { throw CalibrationError.insufficientPoints }
         // Least-squares affine fit; the fourth point helps average touch error.

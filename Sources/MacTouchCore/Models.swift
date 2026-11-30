@@ -11,8 +11,10 @@ public struct Contact: Codable, Equatable {
     public var id: Int
     public var position: Point
     public var isPalm: Bool
-    public init(id: Int, position: Point, isPalm: Bool = false) {
-        self.id = id; self.position = position; self.isPalm = isPalm
+    public var rawX: Int?
+    public var rawY: Int?
+    public init(id: Int, position: Point, isPalm: Bool = false, rawX: Int? = nil, rawY: Int? = nil) {
+        self.id = id; self.position = position; self.isPalm = isPalm; self.rawX = rawX; self.rawY = rawY
     }
 }
 

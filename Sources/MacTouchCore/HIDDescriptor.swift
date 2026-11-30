@@ -100,7 +100,7 @@ public struct HIDTouchDescriptor {
             let ymin = yAxis?.minimum ?? Double(y.1.minimum), ymax = yAxis?.maximum ?? Double(y.1.maximum)
             guard xmax > xmin, ymax > ymin else { return nil }
             return Contact(id: id.0, position: Point(x: (Double(x.0) - xmin) / (xmax - xmin),
-                                                      y: (Double(y.0) - ymin) / (ymax - ymin)))
+                                                      y: (Double(y.0) - ymin) / (ymax - ymin)), rawX: x.0, rawY: y.0)
         }
     }
 }
