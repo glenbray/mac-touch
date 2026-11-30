@@ -51,6 +51,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let source = LiveTouchSource()
     let deviceMonitor = TouchDeviceMonitor()
     var devicePresent = false
+    var monitoredProfiles: [DeviceProfile] = []
     var automaticStartAttempted = false
     var displayObserver: NSObjectProtocol?
     let defaults: UserDefaults
@@ -133,7 +134,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             deviceMonitor.onChange = { [weak self] present in self?.deviceChanged(present) }
             do {
                 guard let directory = Bundle.main.resourceURL?.appendingPathComponent("Profiles") else { throw LiveTouchError.notFound }
-                try deviceMonitor.start(profiles: ProfileCatalog(directory: directory).profiles)
+                monitoredProfiles = try ProfileCatalog(directory: directory).profiles
+                try deviceMonitor.start(profiles: monitoredProfiles)
             } catch { status.button?.title = "Touch: monitor error" }
             updateStartup()
             let startupTimer = Timer(timeInterval: 2, repeats: true) { [weak self] _ in self?.updateStartup() }
@@ -181,7 +183,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let access = CGPreflightListenEventAccess() && EventPoster.accessibilityGranted
         if !access { status.button?.title = "Touch: permission needed"; toggleItem?.title = "Turn On / Off — permissions needed"; return }
         toggleItem?.title = "Turn On / Off"
-        if !devicePresent { status.button?.title = "Touch: waiting for device"; return }
+        if !devicePresent {
+            let usbPresent = TouchDeviceMonitor.usbPresent(profiles: monitoredProfiles)
+            let blocked = TouchStartupPolicy.blockedByUPDD(hidPresent: false, usbPresent: usbPresent, upddRunning: usbPresent && TouchDeviceMonitor.upddRunning())
+            status.button?.title = blocked ? "Touch: blocked by another touch driver (UPDD)" : "Touch: waiting for device"
+            return
+        }
         if !automaticStartAttempted && TouchStartupPolicy.deviceAction(present: devicePresent, manuallyDisabled: false, permissionsGranted: access, active: enabled) == .start { startTouch(automatic: true) }
     }
     func deviceChanged(_ present: Bool) {
@@ -269,7 +276,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } catch {
             source.stop(); nativeMouseFilter?.stop(); nativeMouseFilter = nil; poster = nil
             status.button?.title = "Touch: waiting for device"
-            if !automatic, case LiveTouchError.notFound = error { return }
+            if case LiveTouchError.notFound = error { devicePresent = false; automaticStartAttempted = false; updateStartup(); return }
             if !automatic { message("Could not start touch input: \(error)") }
         }
     }

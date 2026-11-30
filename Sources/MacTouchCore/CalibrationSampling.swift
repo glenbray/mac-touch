@@ -25,6 +25,9 @@ public struct CalibrationSampler {
 }
 
 public enum TouchStartupPolicy {
+    public static func blockedByUPDD(hidPresent: Bool, usbPresent: Bool, upddRunning: Bool) -> Bool {
+        !hidPresent && usbPresent && upddRunning
+    }
     public static func shouldStart(manuallyDisabled: Bool, permissionsGranted: Bool, active: Bool) -> Bool {
         !manuallyDisabled && permissionsGranted && !active
     }

@@ -20,4 +20,10 @@ final class TouchStartupTests: XCTestCase {
         XCTAssertEqual(action(true, true), .wait)
         XCTAssertEqual(action(true, false, false), .wait)
     }
+    func testBlockedDriverRequiresUSBDeviceAndRunningUPDDWithoutHID() {
+        XCTAssertTrue(TouchStartupPolicy.blockedByUPDD(hidPresent: false, usbPresent: true, upddRunning: true))
+        XCTAssertFalse(TouchStartupPolicy.blockedByUPDD(hidPresent: true, usbPresent: true, upddRunning: true))
+        XCTAssertFalse(TouchStartupPolicy.blockedByUPDD(hidPresent: false, usbPresent: false, upddRunning: true))
+        XCTAssertFalse(TouchStartupPolicy.blockedByUPDD(hidPresent: false, usbPresent: true, upddRunning: false))
+    }
 }
