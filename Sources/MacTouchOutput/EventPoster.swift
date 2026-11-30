@@ -25,6 +25,9 @@ public struct EventPoster {
         guard Self.accessibilityGranted else { throw PostingError.accessibilityRequired }
         let cgEvent: CGEvent?
         switch event {
+        case .gestureLocation(let p):
+            gestureLocation = location(p)
+            return
         case .move(let p):
             gestureLocation = location(p)
             let type: CGEventType = heldButton == 1 ? .rightMouseDragged : (heldButton == 0 ? .leftMouseDragged : .mouseMoved)

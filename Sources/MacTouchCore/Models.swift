@@ -30,6 +30,7 @@ public enum SwipeDirection: Equatable { case left, right, up, down }
 
 public enum GestureEvent: Equatable {
     case move(Point)
+    case gestureLocation(Point)
     case buttonDown(Point, button: Int, clickCount: Int)
     case buttonUp(Point, button: Int, clickCount: Int)
     case scroll(dx: Double, dy: Double)

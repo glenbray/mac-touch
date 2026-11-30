@@ -27,6 +27,7 @@ final class TouchDiagnostic {
                                 "momentumPhase": event.getIntegerValueField(.scrollWheelEventMomentumPhase),
                                 "dx": event.getIntegerValueField(.scrollWheelEventPointDeltaAxis2),
                                 "dy": event.getIntegerValueField(.scrollWheelEventPointDeltaAxis1),
+                                "sourcePID": event.getIntegerValueField(.eventSourceUnixProcessID),
                                 "userData": event.getIntegerValueField(.eventSourceUserData)])
             } else {
                 recorder.write(["kind": "mouse", "uptime": ProcessInfo.processInfo.systemUptime,

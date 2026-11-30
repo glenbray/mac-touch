@@ -3,6 +3,21 @@ import ApplicationServices
 import MacTouchCore
 import MacTouchInput
 import MacTouchOutput
+import Darwin
+
+/// The kernel releases this lock on exit, including crashes. Watchdogs bypass it.
+final class SingleInstance {
+    let descriptor: Int32
+    init?() {
+        descriptor = open("/tmp/org.mactouch.app-\(getuid()).lock", O_CREAT | O_RDWR | O_CLOEXEC, S_IRUSR | S_IWUSR)
+        guard descriptor >= 0 else { return nil }
+        guard flock(descriptor, LOCK_EX | LOCK_NB) == 0 else { close(descriptor); return nil }
+        if NSRunningApplication.runningApplications(withBundleIdentifier: "org.mactouch.app").contains(where: { $0.processIdentifier != getpid() && !$0.isTerminated }) {
+            close(descriptor); return nil
+        }
+    }
+    deinit { close(descriptor) }
+}
 
 final class TouchView: NSView {
     var contacts: [Contact] = [] { didSet { needsDisplay = true } }
@@ -325,7 +340,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         diagnostic?.transition(time: frame.time, before: before, after: engine.diagnosticState)
         for event in events {
             switch event {
-            case .move: break
+            case .move, .gestureLocation: break
             case .buttonDown(_, let button, let count):
                 view?.label = button == 1 ? "Right-click" : (count > 1 ? "Double-click / drag" : "Click / drag")
             case .buttonUp: break
@@ -459,6 +474,11 @@ if CommandLine.arguments.count == 7, CommandLine.arguments[1] == "--restore-watc
     exit(0)
 }
 let app = NSApplication.shared
+guard let instance = SingleInstance() else {
+    let alert = NSAlert(); alert.messageText = "mac-touch is already running"
+    alert.informativeText = "Quit the running mac-touch before starting another instance or recording a diagnostic."
+    alert.runModal(); exit(1)
+}
 if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--record-trackpad" {
     let delegate = TrackpadRecorder(path: CommandLine.arguments[2])
     app.delegate = delegate; app.run()
@@ -475,5 +495,5 @@ if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--record-track
     let isSelfTest = CommandLine.arguments.contains("--calibration-self-test") || CommandLine.arguments.contains("--touch-test-snapshot")
     let domain = isSelfTest ? "org.mactouch.selftest.\(UUID().uuidString)" : nil
     let delegate = AppDelegate(defaults: domain.flatMap { UserDefaults(suiteName: $0) } ?? .standard, testDefaultsDomain: domain)
-    app.delegate = delegate; app.run()
+    app.delegate = delegate; withExtendedLifetime(instance) { app.run() }
 }

@@ -43,6 +43,7 @@ final class GestureEngineTests: XCTestCase {
         XCTAssertEqual(engine.advance(frame(0.8)), [])
         let b = Point(x: 0.4, y: 0.3), center = Point(x: 0.30000000000000004, y: 0.3)
         _ = engine.advance(frame(1, a, b))
+        _ = engine.advance(frame(1.09, a, b))
         XCTAssertEqual(engine.advance(frame(1.1, a)), [])
         XCTAssertEqual(engine.advance(frame(1.2)), [.move(center), .buttonDown(center, button: 1, clickCount: 1), .buttonUp(center, button: 1, clickCount: 1)])
     }

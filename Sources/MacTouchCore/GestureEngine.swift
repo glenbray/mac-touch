@@ -11,6 +11,7 @@ public struct GestureEngine {
     private var lastTap: (Double, Point)?
     private var trackedPair: [Contact] = []
     private var pairLastBothTime = 0.0
+    private var pairBeganTime = 0.0
     private var pairDistance = 0.0
     private var pairMoved = false
     private enum PairKind { case scroll, pinch }
@@ -102,7 +103,7 @@ public struct GestureEngine {
         if mode == .multi {
             if touches.isEmpty {
                 mode = .idle
-                if pendingPairTap && pairTapValid && frame.time - startTime <= settings.twoFingerTapMaximumDuration {
+                if pendingPairTap && pairTapValid && frame.time - startTime <= min(settings.twoFingerTapMaximumDuration, 0.25) && pairLastBothTime - pairBeganTime >= 0.08 {
                     pendingPairTap = false
                     return [.move(last), .buttonDown(last, button: 1, clickCount: 1), .buttonUp(last, button: 1, clickCount: 1)]
                 }
@@ -155,7 +156,7 @@ public struct GestureEngine {
             case .drag: events = [.buttonUp(last, button: 0, clickCount: clickCount)]; lastTap = nil
             case .pair where pairKind == .pinch: events = [.gestureEnd]
             case .pair where pairKind == .scroll: break
-            case .pair where !pairMoved && pairTapValid && frame.time - startTime <= settings.twoFingerTapMaximumDuration:
+            case .pair where !pairMoved && pairTapValid && frame.time - startTime <= min(settings.twoFingerTapMaximumDuration, 0.25) && pairLastBothTime - pairBeganTime >= 0.08:
                 events = [.move(last), .buttonDown(last, button: 1, clickCount: 1), .buttonUp(last, button: 1, clickCount: 1)]; lastTap = nil
             default: break
             }
@@ -177,10 +178,10 @@ public struct GestureEngine {
                 let continuing = interruptedVelocity != nil
                 let events = continuing ? [] : cancel()
                 mode = .pair; activeIDs = ids; startTime = firstTime; start = center; last = center
-                trackedPair = touches; pairLastBothTime = frame.time
+                trackedPair = touches; pairLastBothTime = frame.time; pairBeganTime = frame.time
                 pairInitial = Dictionary(uniqueKeysWithValues: touches.map { ($0.id, $0.position) }); pairTapValid = true; pendingPairTap = false
                 pairDistance = distance; pairStartDistance = distance; pairTime = frame.time; scrollVelocity = Point(x: 0, y: 0); scrollSamples = [(frame.time, center)]; pendingMomentum = false; pairMoved = continuing; pairKind = continuing ? .scroll : nil; lastTap = nil
-                return events + [.move(center)]
+                return events + [.gestureLocation(center)]
             }
             let alpha = min(1, max(0.01, settings.multiTouchSmoothing))
             filteredCenter = Point(x: filteredCenter.x + alpha * (rawCenter.x - filteredCenter.x), y: filteredCenter.y + alpha * (rawCenter.y - filteredCenter.y))
