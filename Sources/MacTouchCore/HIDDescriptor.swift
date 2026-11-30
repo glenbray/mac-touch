@@ -62,8 +62,8 @@ public struct HIDTouchDescriptor {
                     guard global.reportSize >= 0, global.reportSize <= 32, global.reportCount >= 0, global.reportCount <= 4096 else { throw HIDDescriptorError.unsupported }
                     let base = offsets[global.reportID, default: 0]
                     if value & 1 == 0, value & 2 != 0,
-                       collections.contains(where: { $0.0 == 13 && $0.1 == 4 }),
-                       let finger = collections.last?.2 {
+                       collections.contains(where: { $0.0 == 13 && $0.1 == 4 }) {
+                        let finger = collections.last?.2 ?? -1
                         for n in 0..<global.reportCount {
                             let usage = usages.isEmpty ? 0 : usages[min(n, usages.count - 1)]
                             fields.append(Field(reportID: global.reportID, offset: base + n * global.reportSize,
@@ -81,9 +81,17 @@ public struct HIDTouchDescriptor {
     }
     public func accepts(reportID: Int) -> Bool { fields.contains { $0.reportID == reportID } }
     public func contacts(reportID: Int, payload: Data, xAxis: DeviceProfile.Axis? = nil, yAxis: DeviceProfile.Axis? = nil) throws -> [Contact] {
+        try decode(reportID: reportID, payload: payload, xAxis: xAxis, yAxis: yAxis).contacts
+    }
+    public struct DecodedFrame {
+        public let contacts: [Contact]
+        public let lifts: [Contact]
+        public let scanTime: Int?
+    }
+    public func decode(reportID: Int, payload: Data, xAxis: DeviceProfile.Axis? = nil, yAxis: DeviceProfile.Axis? = nil) throws -> DecodedFrame {
         let bytes = [UInt8](payload)
         let matching = fields.filter { $0.reportID == reportID }
-        guard !matching.isEmpty else { return [] }
+        guard !matching.isEmpty else { return DecodedFrame(contacts: [], lifts: [], scanTime: nil) }
         var fingers: [Int: [Int: (Int, Field)]] = [:]
         for field in matching {
             guard field.size > 0, field.offset + field.size <= bytes.count * 8 else { throw HIDDescriptorError.truncated }
@@ -92,15 +100,23 @@ public struct HIDTouchDescriptor {
             if field.minimum < 0 && value & (1 << (field.size - 1)) != 0 { value -= 1 << field.size }
             fingers[field.finger, default: [:]][field.usagePage * 65536 + field.usage] = (value, field)
         }
-        return fingers.keys.sorted().compactMap { finger in
-            guard let values = fingers[finger], let tip = values[13 * 65536 + 0x42], tip.0 != 0,
+        let global = fingers[-1] ?? [:]
+        let count = global[13 * 65536 + 0x54]?.0
+        let scanTime = global[13 * 65536 + 0x56]?.0
+        var active: [Contact] = [], lifts: [Contact] = []
+        let keys = fingers.keys.filter { $0 >= 0 }.sorted()
+        for (slot, finger) in keys.enumerated() {
+            if let count, slot >= count { break }
+            guard let values = fingers[finger], let tip = values[13 * 65536 + 0x42],
                   let id = values[13 * 65536 + 0x51], let x = values[65536 + 0x30], let y = values[65536 + 0x31],
-                  x.1.maximum > x.1.minimum, y.1.maximum > y.1.minimum else { return nil }
+                  x.1.maximum > x.1.minimum, y.1.maximum > y.1.minimum else { continue }
             let xmin = xAxis?.minimum ?? Double(x.1.minimum), xmax = xAxis?.maximum ?? Double(x.1.maximum)
             let ymin = yAxis?.minimum ?? Double(y.1.minimum), ymax = yAxis?.maximum ?? Double(y.1.maximum)
-            guard xmax > xmin, ymax > ymin else { return nil }
-            return Contact(id: id.0, position: Point(x: (Double(x.0) - xmin) / (xmax - xmin),
+            guard xmax > xmin, ymax > ymin else { continue }
+            let contact = Contact(id: id.0, position: Point(x: (Double(x.0) - xmin) / (xmax - xmin),
                                                       y: (Double(y.0) - ymin) / (ymax - ymin)), rawX: x.0, rawY: y.0)
+            if tip.0 != 0 { active.append(contact) } else if count != nil { lifts.append(contact) }
         }
+        return DecodedFrame(contacts: active, lifts: lifts, scanTime: scanTime)
     }
 }

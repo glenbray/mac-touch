@@ -23,7 +23,11 @@ public struct TouchFrame: Codable, Equatable {
     public var time: Double
     public var contacts: [Contact]
     public var isTimer: Bool
-    public init(time: Double, contacts: [Contact], isTimer: Bool = false) { self.time = time; self.contacts = contacts; self.isTimer = isTimer }
+    public var lifts: [Contact]?
+    public var scanTime: Int?
+    public init(time: Double, contacts: [Contact], isTimer: Bool = false, lifts: [Contact]? = nil, scanTime: Int? = nil) {
+        self.time = time; self.contacts = contacts; self.isTimer = isTimer; self.lifts = lifts; self.scanTime = scanTime
+    }
 }
 
 public enum SwipeDirection: Equatable { case left, right, up, down }

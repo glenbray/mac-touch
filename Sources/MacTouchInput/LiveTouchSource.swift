@@ -23,6 +23,9 @@ public final class LiveTouchSource {
     private var watchdogPipe: Pipe?
     private var watchdog: Process?
     private let startTime = DispatchTime.now().uptimeNanoseconds
+    private var previousScan: Int?
+    private var previousFrameTime: Double?
+    private var previousHostTime: Double?
     public init() {}
     public func start(profile: DeviceProfile, watchdogExecutable: URL) throws {
         let vendorID = profile.vendorID, productID = profile.productID
@@ -87,13 +90,24 @@ public final class LiveTouchSource {
                     payload = raw.dropFirst()
                 }
                 do {
-                    let contacts = try parser.contacts(reportID: Int(reportID), payload: payload, xAxis: source.xAxis, yAxis: source.yAxis)
-                    guard contacts.count <= source.maximumContacts else { source.onError?(LiveTouchError.malformedReport); return }
-                    source.onFrame?(TouchFrame(time: time, contacts: contacts))
+                    let decoded = try parser.decode(reportID: Int(reportID), payload: payload, xAxis: source.xAxis, yAxis: source.yAxis)
+                    guard decoded.contacts.count <= source.maximumContacts else { source.onError?(LiveTouchError.malformedReport); return }
+                    let frameTime = source.frameTime(host: time, scan: decoded.scanTime)
+                    source.onFrame?(TouchFrame(time: frameTime, contacts: decoded.contacts, lifts: decoded.lifts, scanTime: decoded.scanTime))
                 } catch { source.onError?(error) }
             }, Unmanaged.passUnretained(self).toOpaque())
             IOHIDDeviceScheduleWithRunLoop(device, CFRunLoopGetCurrent(), CFRunLoopMode.commonModes.rawValue)
         } catch { stop(); throw error }
+    }
+    private func frameTime(host: Double, scan: Int?) -> Double {
+        var result = host
+        if let scan, let previousScan, let previousFrameTime, let previousHostTime, host - previousHostTime < 0.1 {
+            let delta = (scan - previousScan + 65536) % 65536
+            if delta > 0 && delta <= 500 { result = previousFrameTime + Double(delta) * 0.0001 }
+        }
+        if let previousFrameTime { result = max(result, previousFrameTime) }
+        previousScan = scan; previousFrameTime = result; previousHostTime = host
+        return result
     }
     public func stop(deviceDisconnected: Bool = false) {
         // A removed device cannot receive a restore report. Do not leave the
@@ -111,6 +125,7 @@ public final class LiveTouchSource {
         if restored { try? watchdogPipe?.fileHandleForWriting.write(contentsOf: Data([0x4e])) }
         try? watchdogPipe?.fileHandleForWriting.close(); watchdogPipe = nil; watchdog = nil
         buffer?.deallocate(); buffer = nil; device = nil; parser = nil; originalFeature = nil
+        previousScan = nil; previousFrameTime = nil; previousHostTime = nil
         if let manager {
             IOHIDManagerRegisterDeviceRemovalCallback(manager, nil, nil)
             IOHIDManagerUnscheduleFromRunLoop(manager, CFRunLoopGetCurrent(), CFRunLoopMode.commonModes.rawValue)

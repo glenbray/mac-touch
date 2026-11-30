@@ -31,24 +31,68 @@ public struct GestureEngine {
     private var scrollSamples: [(Double, Point)] = []
     private var pendingMomentum = false
     private var momentum: MomentumScroll?
+    private var panel: PanelScroll
+    private var suppressSingleUntilLift = false
+    private var sessionPeak = 0
+    private var sessionEmptySince: Double?
     private var interruptedVelocity: Point?
     public var diagnosticState: String {
-        "mode=\(mode) pair=\(String(describing: pairKind)) momentum=\(momentum != nil) interrupted=\(interruptedVelocity != nil) pending=\(pendingMomentum)"
+        "mode=\(mode) pair=\(String(describing: pairKind)) momentum=\(momentum != nil) interrupted=\(interruptedVelocity != nil) pending=\(pendingMomentum) sessionPeak=\(sessionPeak) panel={\(panel.diagnosticState)}"
     }
-    public var hasMomentum: Bool { momentum != nil }
+    public var hasMomentum: Bool { momentum != nil || panel.hasMomentum }
     private var clickCount = 1
     private var lastTime = -Double.infinity
+    private var lastInputTime = -Double.infinity
     private var activeIDs: Set<Int> = []
     public var settings: GestureSettings
-    public init(settings: GestureSettings = .init()) { self.settings = settings }
+    public init(settings: GestureSettings = .init()) { self.settings = settings; self.panel = PanelScroll(settings: settings) }
 
-    public mutating func advance(_ frame: TouchFrame) -> [GestureEvent] {
+    public mutating func advance(_ incoming: TouchFrame) -> [GestureEvent] {
+        var frame = incoming
+        if !frame.isTimer {
+            guard frame.time >= lastInputTime else { return [] }
+            lastInputTime = frame.time
+            // A display tick may be slightly newer than a device scan timestamp.
+            // Preserve the report rather than dropping it due to clock jitter.
+            frame.time = max(frame.time, lastTime)
+        }
         guard frame.time >= lastTime else { return [] }
         lastTime = frame.time
-        // A palm cancels all current gestures, including an active mouse-down.
+        let panelFrame = frame.lifts != nil
+        if panelFrame || (frame.isTimer && sessionPeak > 0) {
+            if frame.contacts.isEmpty {
+                if sessionPeak > 0 && sessionEmptySince == nil { sessionEmptySince = frame.time }
+                if let empty = sessionEmptySince, frame.time - empty >= 0.06 { sessionPeak = 0; sessionEmptySince = nil }
+            } else {
+                if let empty = sessionEmptySince, frame.time - empty >= 0.06 { sessionPeak = 0 }
+                sessionEmptySince = nil
+                sessionPeak = max(sessionPeak, frame.contacts.count)
+            }
+        }
+        // Palms and larger gestures must bypass the two-contact panel path.
         if frame.contacts.contains(where: \.isPalm) {
-            let events = cancel(); mode = .multi
+            let events = cancel(); mode = .multi; sessionPeak = max(sessionPeak, 3)
             return events
+        }
+        if panel.engaged && frame.contacts.count >= 3 {
+            let events = panel.cancel(); mode = .idle
+            return events + advance(frame)
+        }
+        if sessionPeak <= 2 && ((frame.isTimer && (panel.engaged || sessionPeak == 2)) || (panelFrame && (panel.engaged || sessionPeak == 2))) {
+            if frame.contacts.count == 2 { suppressSingleUntilLift = false }
+            let reset = !panel.engaged && frame.contacts.count == 2 ? cancel() : []
+            let events = panel.advance(frame)
+            if sessionPeak >= 2 {
+                return reset + events.filter { event in
+                    switch event { case .move, .buttonDown, .buttonUp: return false; default: return true }
+                }
+            }
+            return reset + events
+        }
+        if frame.lifts != nil && frame.contacts.count == 1 && mode == .idle && panel.inQuietPeriod(at: frame.time) { suppressSingleUntilLift = true }
+        if suppressSingleUntilLift {
+            if frame.contacts.isEmpty && !frame.isTimer { suppressSingleUntilLift = false }
+            return []
         }
         var touches = frame.contacts.sorted { $0.id < $1.id }
         if mode == .pair && trackedPair.count == 2 {
@@ -278,6 +322,6 @@ public struct GestureEngine {
         else if momentum != nil || interruptedVelocity != nil { events = [.momentumEnd] }
         else { events = [] }
         mode = .idle; lastTap = nil; activeIDs = []; momentum = nil; interruptedVelocity = nil; pendingMomentum = false; pendingPairTap = false
-        return events
+        return events + (panel.engaged ? panel.cancel() : [])
     }
 }

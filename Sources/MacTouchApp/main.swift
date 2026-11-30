@@ -64,8 +64,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var poster: EventPoster?
     var nativeMouseFilter: NativeMouseFilter?
     var diagnostic: TouchDiagnostic?
+    var guidedCapture: GuidedCapture?
+    var replayInput: ReplayInput?
     var filterGeneration = 0
-    var timer: Timer?
+    var displayTicker: DisplayTicker?
     var startupTimer: Timer?
     var toggleItem: NSMenuItem?
     var previousContacts: [Contact] = []
@@ -90,6 +92,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var calibrationAwaitingFinalLift = false
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
+        if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--replay-touch" {
+            do { let replay = try ReplayInput(path: CommandLine.arguments[2]); replayInput = replay; replay.start() }
+            catch { fputs("Could not start touch replay: \(error)\n", stderr); NSApp.terminate(nil) }
+            return
+        }
         status.button?.title = "Touch"
         let menu = NSMenu()
         let toggleItem = menu.addItem(withTitle: "Turn On / Off", action: #selector(toggle), keyEquivalent: "")
@@ -121,6 +128,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if !enabled { NSApp.terminate(nil); return }
             DispatchQueue.main.asyncAfter(deadline: .now() + 20) { NSApp.terminate(nil) }
             return
+        }
+        if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--guided-touch" {
+            do { diagnostic = try TouchDiagnostic(path: CommandLine.arguments[2]) }
+            catch { fputs("Could not start guided diagnostic: \(error)\n", stderr); NSApp.terminate(nil); return }
+            enable()
+            guard enabled, let screen = targetScreen(), let diagnostic else { NSApp.terminate(nil); return }
+            let capture = GuidedCapture(screen: screen, diagnostic: diagnostic)
+            guidedCapture = capture; capture.start(); return
         }
         if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--calibration-self-test" {
             runCalibrationSelfTest(path: CommandLine.arguments[2]); return
@@ -160,6 +175,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
     func applicationWillTerminate(_ notification: Notification) {
+        replayInput?.stop(); replayInput = nil
+        guidedCapture?.stop(); guidedCapture = nil
         startupTimer?.invalidate(); startupTimer = nil
         if let displayObserver { NotificationCenter.default.removeObserver(displayObserver) }
         deviceMonitor.stop()
@@ -265,16 +282,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let saved = defaults.data(forKey: key).flatMap { try? JSONDecoder().decode(Calibration.self, from: $0) }
             calibration = saved.flatMap { $0.isPlausible ? $0 : nil } ?? .identity
             enabled = true; status.button?.title = "Touch ✓"
-            timer = Timer(timeInterval: 0.01, repeats: true) { [weak self] _ in
+            displayTicker = try DisplayTicker(displayID: number) { [weak self] in
                 guard let self, !self.previousContacts.isEmpty || self.engine.hasMomentum else { return }
                 let elapsed = ProcessInfo.processInfo.systemUptime - self.lastWallTime
-                guard self.previousContacts.count <= 1 else { return }
                 let time = self.lastFrameTime + elapsed
                 self.process(TouchFrame(time: time, contacts: self.previousContacts, isTimer: true))
             }
-            if let timer { RunLoop.main.add(timer, forMode: .common) }
         } catch {
-            source.stop(); nativeMouseFilter?.stop(); nativeMouseFilter = nil; poster = nil
+            source.stop(); nativeMouseFilter?.stop(); nativeMouseFilter = nil; poster = nil; enabled = false
             status.button?.title = "Touch: waiting for device"
             if case LiveTouchError.notFound = error { devicePresent = false; automaticStartAttempted = false; updateStartup(); return }
             if !automatic { message("Could not start touch input: \(error)") }
@@ -284,7 +299,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         calibrationTimer?.invalidate(); calibrationTimer = nil
         if let calibrationRun { try? calibrationRun.finish(result: "cancelled"); self.calibrationRun = nil }
         calibrationWindow?.close(); calibrationWindow = nil; calibrationView = nil; calibrationPoints = []
-        timer?.invalidate(); timer = nil
+        displayTicker?.stop(); displayTicker = nil
         for event in engine.cancel() { try? poster?.post(event) }
         source.stop(deviceDisconnected: deviceDisconnected); nativeMouseFilter?.stop(); nativeMouseFilter = nil
         poster = nil; enabled = false; previousContacts = []
@@ -307,11 +322,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if frame.contacts.isEmpty { calibrationAwaitingFinalLift = false }
             return
         }
-        let mapped = frame.contacts.map { contact -> Contact in
+        func mapContact(_ contact: Contact) -> Contact {
             let point = calibration.map(contact.position)
             return Contact(id: contact.id, position: Point(x: min(1, max(0, point.x)), y: min(1, max(0, point.y))), isPalm: contact.isPalm)
         }
-        let transformed = TouchFrame(time: frame.time, contacts: mapped)
+        let mapped = frame.contacts.map(mapContact)
+        let transformed = TouchFrame(time: frame.time, contacts: mapped, lifts: frame.lifts?.map(mapContact), scanTime: frame.scanTime)
         let hadContacts = !previousContacts.isEmpty
         if !hadContacts && !mapped.isEmpty {
             returnGeneration += 1
@@ -474,7 +490,10 @@ if CommandLine.arguments.count == 7, CommandLine.arguments[1] == "--restore-watc
     exit(0)
 }
 let app = NSApplication.shared
-guard let instance = SingleInstance() else {
+// Replay never opens the HID device, so it can run alongside the live app.
+let isReplay = CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--replay-touch"
+let instance = isReplay ? nil : SingleInstance()
+if !isReplay && instance == nil {
     let alert = NSAlert(); alert.messageText = "mac-touch is already running"
     alert.informativeText = "Quit the running mac-touch before starting another instance or recording a diagnostic."
     alert.runModal(); exit(1)

@@ -1,0 +1,203 @@
+import Foundation
+
+/// Reconstructs a two-contact gesture when a HID device supplies lift positions.
+/// Output is clocked separately from reports, so a late position fix does not
+/// become a single large scroll event.
+struct PanelScroll {
+    private struct Finger {
+        var origin: Point
+        var current: Point
+        var firstTime: Double
+        var lastSeen: Double
+        var liftedAt: Double?
+        var moved = false
+    }
+    private enum Decision { case undecided, scroll, pinch }
+    private var fingers: [Int: Finger] = [:]
+    private var decision: Decision = .undecided
+    private(set) var tracking = false
+    private var pairStart = 0.0
+    private var lastBoth = 0.0
+    private var lastActivity = 0.0
+    private var lastScroll = -Double.infinity
+    private var pinchConfirmations = 0
+    private var previousDistance = 0.0
+    private var unsent = Point(x: 0, y: 0)
+    private var uncommitted = Point(x: 0, y: 0)
+    private var represented = Point(x: 0, y: 0)
+    private var velocity = Point(x: 0, y: 0)
+    private var coast: MomentumScroll?
+    private var lastTick: Double?
+    private var outputStarted = false
+    private var finalizing = false
+    private var startOnCoast = false
+    private var touchDuringCoast: Double?
+    private var coastTouchWasPair = false
+    private var catchHeld = false
+    private var anchor = Point(x: 0, y: 0)
+    private var settings: GestureSettings
+    init(settings: GestureSettings) { self.settings = settings }
+    var engaged: Bool { tracking || coast != nil || finalizing || touchDuringCoast != nil || catchHeld }
+    var diagnosticState: String { "tracking=\(tracking) decision=\(decision) coast=\(coast != nil) catch=\(catchHeld) finalizing=\(finalizing)" }
+    func inQuietPeriod(at time: Double) -> Bool { time - lastScroll < 0.5 }
+    var hasMomentum: Bool { tracking || coast != nil || finalizing || unsent.x != 0 || unsent.y != 0 }
+    private func distance(_ p: Point) -> Double { hypot(p.x * settings.displayWidthMM, p.y * settings.displayHeightMM) }
+    private func dot(_ a: Point, _ b: Point) -> Double { a.x * b.x * settings.displayWidthMM * settings.displayWidthMM + a.y * b.y * settings.displayHeightMM * settings.displayHeightMM }
+    private func minus(_ a: Point, _ b: Point) -> Point { Point(x: a.x - b.x, y: a.y - b.y) }
+    private func add(_ a: Point, _ b: Point) -> Point { Point(x: a.x + b.x, y: a.y + b.y) }
+    private func scale(_ a: Point, _ n: Double) -> Point { Point(x: a.x * n, y: a.y * n) }
+
+    mutating func advance(_ frame: TouchFrame) -> [GestureEvent] {
+        if frame.isTimer { return tick(frame.time, contacts: frame.contacts) }
+        var events: [GestureEvent] = []
+        if coast != nil && !frame.contacts.isEmpty && touchDuringCoast == nil {
+            touchDuringCoast = frame.time; coastTouchWasPair = false; catchHeld = true
+        }
+        if !tracking && frame.contacts.count == 2 {
+            tracking = true; finalizing = false; pairStart = frame.time; lastActivity = frame.time
+            lastBoth = frame.time
+            startOnCoast = coast != nil; coastTouchWasPair = startOnCoast
+            decision = .undecided; fingers = [:]; pinchConfirmations = 0
+            uncommitted = Point(x: 0, y: 0); represented = Point(x: 0, y: 0)
+            let a = frame.contacts[0].position, b = frame.contacts[1].position
+            anchor = scale(add(a, b), 0.5); previousDistance = distance(minus(a, b))
+            for contact in frame.contacts { fingers[contact.id] = Finger(origin: contact.position, current: contact.position, firstTime: frame.time, lastSeen: frame.time) }
+            events.append(.gestureLocation(anchor))
+        }
+        if tracking {
+            if frame.contacts.count == 2 { lastBoth = frame.time }
+            var deltas: [Point] = []
+            for contact in frame.contacts {
+                if var finger = fingers[contact.id] {
+                    let delta = minus(contact.position, finger.current)
+                    if distance(delta) > 0.00001 { finger.moved = true; deltas.append(delta) }
+                    finger.current = contact.position; finger.lastSeen = frame.time; finger.liftedAt = nil
+                    fingers[contact.id] = finger
+                } else if fingers.count < 2 {
+                    fingers[contact.id] = Finger(origin: contact.position, current: contact.position, firstTime: frame.time, lastSeen: frame.time)
+                }
+            }
+            for contact in frame.lifts ?? [] {
+                guard var finger = fingers[contact.id] else { continue }
+                let delta = minus(contact.position, finger.current)
+                let net = minus(finger.current, finger.origin)
+                if finger.moved && distance(delta) > 0 && dot(delta, net) > 0 { deltas.append(delta); finger.current = contact.position }
+                finger.liftedAt = frame.time; fingers[contact.id] = finger
+            }
+            if !deltas.isEmpty {
+                // Use the contact with the greatest observed displacement;
+                // summing whichever contacts move counts delayed catch-up twice.
+                let nets = fingers.values.map { minus($0.current, $0.origin) }
+                if let furthest = nets.max(by: { distance($0) < distance($1) }) {
+                    uncommitted = add(uncommitted, minus(furthest, represented))
+                    represented = furthest
+                }
+                lastActivity = frame.time
+            }
+            let values = Array(fingers.values)
+            if values.count == 2 {
+                let a = minus(values[0].current, values[0].origin), b = minus(values[1].current, values[1].origin)
+                let da = distance(a), db = distance(b), big = max(da, db), small = min(da, db)
+                let sameDirection = dot(a, b) > 0
+                // Movement across the line joining the fingers is translation,
+                // whereas an ordinary pinch moves along that line. This also
+                // permits prompt scrolling when one contact remains frozen.
+                let axis = minus(values[1].origin, values[0].origin)
+                let axisLength = distance(axis)
+                let moving = da >= db ? a : b
+                let along = axisLength > 0 ? abs(dot(moving, axis)) / axisLength : distance(moving)
+                let transverse = sqrt(max(0, distance(moving) * distance(moving) - along * along))
+                let transverseScroll = transverse >= 0.05 && transverse > along * 2
+                let distanceNow = distance(minus(values[0].current, values[1].current))
+                let pinch = da >= 2.5 && db >= 2.5 && dot(a, b) < 0 && small >= big * 0.35 && abs(distanceNow - previousDistance) >= 6
+                pinchConfirmations = pinch ? pinchConfirmations + 1 : 0
+                if decision == .undecided {
+                    if pinchConfirmations >= 3 { decision = .pinch; uncommitted = Point(x: 0, y: 0) }
+                    else if transverseScroll || (big >= 10 && (small < big * 0.35 || sameDirection)) || (small >= 1.5 && sameDirection) { decision = .scroll }
+                }
+                if decision == .pinch {
+                    let last = previousDistance
+                    if last > 0 && distanceNow != last { events.append(.magnify((distanceNow - last) / last)) }
+                    previousDistance = distanceNow
+                }
+                if decision == .scroll {
+                    let previousCoast = coast?.velocity
+                    if coast != nil { coast = nil }
+                    unsent = add(unsent, uncommitted); uncommitted = Point(x: 0, y: 0)
+                    let best = da >= db ? values[0] : values[1]
+                    let bestNet = minus(best.current, best.origin)
+                    let dt = max(1.0 / 60, frame.time - best.firstTime + 1.0 / 60)
+                    let nextVelocity = scale(bestNet, 1 / dt)
+                    // Repeated frozen reports carry no new velocity evidence.
+                    if !deltas.isEmpty && distance(nextVelocity) > 0 {
+                        if let previousCoast, dot(previousCoast, nextVelocity) > 0 && distance(previousCoast) > distance(nextVelocity) { velocity = previousCoast }
+                        else { velocity = nextVelocity }
+                    }
+                    lastScroll = frame.time
+                }
+            }
+            if frame.contacts.isEmpty {
+                lastActivity = frame.time
+                // Lift-only movement can be the first evidence of a flick.
+                if decision == .scroll { finalizing = true }
+            }
+        }
+        if !tracking, frame.contacts.isEmpty, let touch = touchDuringCoast {
+            if !coastTouchWasPair && frame.time - touch < 0.15 { coast = nil; touchDuringCoast = nil; if outputStarted { outputStarted = false; events.append(.momentumEnd) } }
+            else { touchDuringCoast = nil }
+        }
+        if !tracking && frame.contacts.isEmpty { catchHeld = false }
+        return events
+    }
+    private mutating func tick(_ time: Double, contacts: [Contact]) -> [GestureEvent] {
+        let dt = min(0.1, max(0.001, lastTick.map { time - $0 } ?? 1.0 / 60)); lastTick = time
+        var events: [GestureEvent] = []
+        if tracking && contacts.isEmpty && time - lastActivity >= 0.06 {
+            tracking = false
+            catchHeld = false
+            switch decision {
+            case .pinch: events.append(.gestureEnd)
+            case .undecided:
+                // The quiet period expires before this decision, so the tap is
+                // emitted after the two-contact session rather than inside it.
+                if !startOnCoast && time - pairStart <= 0.31 && lastBoth - pairStart >= 0.08 && time - lastScroll >= 0.5 && fingers.count == 2 && fingers.values.allSatisfy({ !$0.moved }) {
+                    events += [.move(anchor), .buttonDown(anchor, button: 1, clickCount: 1), .buttonUp(anchor, button: 1, clickCount: 1)]
+                }
+            case .scroll: finalizing = true
+            }
+            if startOnCoast && decision == .undecided { touchDuringCoast = nil }
+            fingers = [:]
+        }
+        if let touch = touchDuringCoast, !contacts.isEmpty, time - touch >= 0.15 && decision == .undecided {
+            coast = nil; touchDuringCoast = nil
+            if outputStarted { outputStarted = false; events.append(.momentumEnd) }
+        }
+        let distanceLeft = hypot(unsent.x * settings.displayWidthPoints, unsent.y * settings.displayHeightPoints)
+        if distanceLeft > 0.000001 {
+            let speed = hypot(velocity.x * settings.displayWidthPoints, velocity.y * settings.displayHeightPoints)
+            let amount = min(distanceLeft, speed > 0 ? speed * dt : distanceLeft / 5)
+            let part = scale(unsent, amount / distanceLeft)
+            unsent = minus(unsent, part)
+            events.append(.scroll(dx: part.x, dy: part.y)); outputStarted = true; lastScroll = time
+        } else if finalizing && !tracking {
+            finalizing = false
+            let speed = hypot(velocity.x * settings.displayWidthPoints, velocity.y * settings.displayHeightPoints)
+            if speed >= settings.momentumStartSpeed {
+                coast = MomentumScroll(velocityX: velocity.x, velocityY: velocity.y, time: time,
+                                       decayPerSecond: settings.momentumDecay, minimumSpeed: settings.momentumMinimumSpeed,
+                                       width: settings.displayWidthPoints, height: settings.displayHeightPoints)
+            } else if outputStarted { events.append(.scrollEnd); outputStarted = false }
+        }
+        if var motion = coast {
+            if case let .scroll(dx, dy)? = motion.advance(to: time) { events.append(.momentum(dx: dx, dy: dy)); outputStarted = true; lastScroll = time }
+            coast = motion.isFinished ? nil : motion
+            if motion.isFinished && outputStarted { events.append(.momentumEnd); outputStarted = false }
+        }
+        return events
+    }
+    mutating func cancel() -> [GestureEvent] {
+        let events: [GestureEvent] = outputStarted ? [.scrollEnd] : (decision == .pinch && tracking ? [.gestureEnd] : [])
+        self = PanelScroll(settings: settings)
+        return events
+    }
+}

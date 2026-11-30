@@ -55,6 +55,10 @@ final class TouchDiagnostic {
         write(["kind": "hid-report", "uptime": ProcessInfo.processInfo.systemUptime,
                "time": time, "reportID": id, "bytes": data.map { String(format: "%02x", $0) }.joined()])
     }
+    func label(_ name: String, phase: String, expected: Int) {
+        write(["kind": "label", "uptime": ProcessInfo.processInfo.systemUptime,
+               "name": name, "phase": phase, "expected": expected])
+    }
     func transition(time: Double, before: String, after: String) {
         guard before != after else { return }
         write(["kind": "gesture-state", "uptime": ProcessInfo.processInfo.systemUptime,
