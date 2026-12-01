@@ -82,12 +82,11 @@ public struct GestureEngine {
             if frame.contacts.count == 2 { suppressSingleUntilLift = false }
             let reset = !panel.engaged && frame.contacts.count == 2 ? cancel() : []
             let events = panel.advance(frame)
-            if sessionPeak >= 2 {
-                return reset + events.filter { event in
-                    switch event { case .move, .buttonDown, .buttonUp: return false; default: return true }
-                }
+            // A completely frozen pair is also a possible unobserved swipe.
+            // Do not let it generate a click after sessionPeak has timed out.
+            return reset + events.filter { event in
+                switch event { case .move, .buttonDown, .buttonUp: return false; default: return true }
             }
-            return reset + events
         }
         if frame.lifts != nil && frame.contacts.count == 1 && mode == .idle && panel.inQuietPeriod(at: frame.time) { suppressSingleUntilLift = true }
         if suppressSingleUntilLift {
