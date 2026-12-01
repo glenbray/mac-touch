@@ -56,7 +56,7 @@ public struct GestureSettings: Codable {
     public var twoFingerTapMaximumDuration = 0.3
     public var scrollThreshold = 1.5
     public var pinchThreshold = 4.5
-    public var momentumDecay = 2.002
+    public var momentumDecay = 3.6
     public var momentumMinimumSpeed = 10.0
     public var momentumStartSpeed = 150.0
     public var momentumReleaseWindow = 0.08

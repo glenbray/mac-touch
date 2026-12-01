@@ -27,6 +27,7 @@ struct PanelScroll {
     private var represented = Point(x: 0, y: 0)
     private var velocity = Point(x: 0, y: 0)
     private var coast: MomentumScroll?
+    private var coastVelocityFloor: Point?
     private var lastTick: Double?
     private var outputStarted = false
     private var finalizing = false
@@ -57,7 +58,7 @@ struct PanelScroll {
             tracking = true; finalizing = false; pairStart = frame.time; lastActivity = frame.time
             lastBoth = frame.time
             startOnCoast = coast != nil; coastTouchWasPair = startOnCoast
-            decision = .undecided; fingers = [:]; pinchConfirmations = 0
+            decision = .undecided; fingers = [:]; pinchConfirmations = 0; coastVelocityFloor = nil
             uncommitted = Point(x: 0, y: 0); represented = Point(x: 0, y: 0)
             let a = frame.contacts[0].position, b = frame.contacts[1].position
             anchor = scale(add(a, b), 0.5); previousDistance = distance(minus(a, b))
@@ -109,11 +110,18 @@ struct PanelScroll {
                 let transverse = sqrt(max(0, distance(moving) * distance(moving) - along * along))
                 let transverseScroll = transverse >= 0.05 && transverse > along * 2
                 let distanceNow = distance(minus(values[0].current, values[1].current))
-                let pinch = da >= 2.5 && db >= 2.5 && dot(a, b) < 0 && small >= big * 0.35 && abs(distanceNow - previousDistance) >= 6
+                let pinch = da >= 1.5 && db >= 1.5 && dot(a, b) < 0 && small >= big * 0.15 && abs(distanceNow - previousDistance) >= 6
                 pinchConfirmations = pinch ? pinchConfirmations + 1 : 0
+                if decision != .pinch && pinchConfirmations >= 3 {
+                    // A delayed contact may look like translation until the
+                    // opposing contact catches up. Require the same strong,
+                    // repeated evidence even after scrolling has begun.
+                    if outputStarted { events.append(.scrollEnd); outputStarted = false }
+                    decision = .pinch; uncommitted = Point(x: 0, y: 0)
+                    unsent = Point(x: 0, y: 0); coast = nil; finalizing = false
+                }
                 if decision == .undecided {
-                    if pinchConfirmations >= 3 { decision = .pinch; uncommitted = Point(x: 0, y: 0) }
-                    else if transverseScroll || (big >= 10 && (small < big * 0.35 || sameDirection)) || (small >= 1.5 && sameDirection) { decision = .scroll }
+                    if transverseScroll || (big >= 10 && (small < big * 0.35 || sameDirection)) || (small >= 1.5 && sameDirection) { decision = .scroll }
                 }
                 if decision == .pinch {
                     let last = previousDistance
@@ -130,8 +138,8 @@ struct PanelScroll {
                     let nextVelocity = scale(bestNet, 1 / dt)
                     // Repeated frozen reports carry no new velocity evidence.
                     if !deltas.isEmpty && distance(nextVelocity) > 0 {
-                        if let previousCoast, dot(previousCoast, nextVelocity) > 0 && distance(previousCoast) > distance(nextVelocity) { velocity = previousCoast }
-                        else { velocity = nextVelocity }
+                        if let previousCoast, dot(previousCoast, nextVelocity) > 0 { coastVelocityFloor = previousCoast }
+                        velocity = nextVelocity
                     }
                     lastScroll = frame.time
                 }
@@ -183,7 +191,14 @@ struct PanelScroll {
             finalizing = false
             let speed = hypot(velocity.x * settings.displayWidthPoints, velocity.y * settings.displayHeightPoints)
             if speed >= settings.momentumStartSpeed {
-                coast = MomentumScroll(velocityX: velocity.x, velocityY: velocity.y, time: time,
+                // The native trackpad's first momentum samples commonly exceed
+                // the final contact samples. Increase glide with swipe speed,
+                // while preserving (not multiplying) an interrupted coast.
+                let gain = 1 + min(3, max(0, (speed - settings.momentumStartSpeed) / 350))
+                var launch = scale(velocity, gain)
+                if let floor = coastVelocityFloor, dot(floor, launch) > 0 && distance(floor) > distance(launch) { launch = floor }
+                coastVelocityFloor = nil
+                coast = MomentumScroll(velocityX: launch.x, velocityY: launch.y, time: time,
                                        decayPerSecond: settings.momentumDecay, minimumSpeed: settings.momentumMinimumSpeed,
                                        width: settings.displayWidthPoints, height: settings.displayHeightPoints)
             } else if outputStarted { events.append(.scrollEnd); outputStarted = false }

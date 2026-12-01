@@ -65,6 +65,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var nativeMouseFilter: NativeMouseFilter?
     var diagnostic: TouchDiagnostic?
     var guidedCapture: GuidedCapture?
+    var guidedReconnectTimer: Timer?
     var replayInput: ReplayInput?
     var filterGeneration = 0
     var displayTicker: DisplayTicker?
@@ -135,7 +136,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             enable()
             guard enabled, let screen = targetScreen(), let diagnostic else { NSApp.terminate(nil); return }
             let capture = GuidedCapture(screen: screen, diagnostic: diagnostic)
-            guidedCapture = capture; capture.start(); return
+            guidedCapture = capture; capture.start()
+            guidedReconnectTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+                guard let self, !self.enabled else { return }
+                self.startTouch(automatic: true)
+            }
+            return
         }
         if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--calibration-self-test" {
             runCalibrationSelfTest(path: CommandLine.arguments[2]); return
@@ -176,6 +182,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     func applicationWillTerminate(_ notification: Notification) {
         replayInput?.stop(); replayInput = nil
+        guidedReconnectTimer?.invalidate(); guidedReconnectTimer = nil
         guidedCapture?.stop(); guidedCapture = nil
         startupTimer?.invalidate(); startupTimer = nil
         if let displayObserver { NotificationCenter.default.removeObserver(displayObserver) }
@@ -308,6 +315,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     func handle(_ frame: TouchFrame) {
         diagnostic?.record(frame)
+        guidedCapture?.accept(frame)
         filterGeneration += 1
         let generation = filterGeneration
         if !frame.contacts.isEmpty { nativeMouseFilter?.contactActive = true }
