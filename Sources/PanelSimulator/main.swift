@@ -26,7 +26,7 @@ struct Metrics {
 let arguments = CommandLine.arguments
 let split = arguments.firstIndex(of: "--split").flatMap { $0 + 1 < arguments.count ? arguments[$0 + 1] : nil } ?? "dev"
 let baseline = arguments.contains("--baseline")
-let seedBase: UInt64 = split == "train" ? 101 : (split == "test" ? 501 : 201)
+let seedBase: UInt64 = split == "train" ? 101 : (split == "test" ? 601 : 201)
 let scenarios = [
     Segment(name: "slow", fingers: 2, duration: 0.7, displacement: -0.20, kind: "scroll"),
     Segment(name: "medium", fingers: 2, duration: 0.32, displacement: -0.20, kind: "scroll"),
@@ -186,7 +186,12 @@ if let index = arguments.firstIndex(of: "--real"), index + 1 < arguments.count {
         let direct = events.compactMap { _, e -> Double? in if case let .scroll(_, y) = e { return y }; return nil }
         let coast = events.compactMap { _, e -> Double? in if case let .momentum(_, y) = e { return y }; return nil }
         let expected = nets.values.max(by: { abs($0.y) < abs($1.y) })?.y ?? 0
-        summary.append(["session":index,"start":first.time,"bestFingerY":expected,"scrollY":direct.reduce(0,+),"maxStepY":direct.map(abs).max() ?? 0,"coastY":coast.reduce(0,+),"buttonCount":events.filter { if case .buttonDown = $0.1 { return true }; return false }.count,"pinchCount":events.filter { if case .magnify = $0.1 { return true }; return false }.count])
+        let zoomTime = events.first { if case .magnify = $0.1 { return true }; return false }?.0
+        let preZoom = events.filter { zoomTime == nil || $0.0 < zoomTime! }.reduce(0.0) { total, item in
+            if case let .scroll(x, y) = item.1 { return total + hypot(x, y) }
+            return total
+        }
+        summary.append(["session":index,"start":first.time,"bestFingerY":expected,"scrollY":direct.reduce(0,+),"maxStepY":direct.map(abs).max() ?? 0,"coastY":coast.reduce(0,+),"buttonCount":events.filter { if case .buttonDown = $0.1 { return true }; return false }.count,"pinchCount":events.filter { if case .magnify = $0.1 { return true }; return false }.count,"zoomLatency":zoomTime.map { $0 - first.time } ?? -1,"preZoomTravel":preZoom])
     }
     print(String(decoding: try JSONSerialization.data(withJSONObject: summary, options: [.prettyPrinted, .sortedKeys]), as: UTF8.self)); exit(0)
 }
