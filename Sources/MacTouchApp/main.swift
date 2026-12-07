@@ -5,47 +5,6 @@ import MacTouchInput
 import MacTouchOutput
 import Darwin
 
-/// The kernel releases this lock on exit, including crashes. Watchdogs bypass it.
-final class SingleInstance {
-    let descriptor: Int32
-    init?() {
-        descriptor = open("/tmp/org.mactouch.app-\(getuid()).lock", O_CREAT | O_RDWR | O_CLOEXEC, S_IRUSR | S_IWUSR)
-        guard descriptor >= 0 else { return nil }
-        guard flock(descriptor, LOCK_EX | LOCK_NB) == 0 else { close(descriptor); return nil }
-        if NSRunningApplication.runningApplications(withBundleIdentifier: "org.mactouch.app").contains(where: { $0.processIdentifier != getpid() && !$0.isTerminated }) {
-            close(descriptor); return nil
-        }
-    }
-    deinit { close(descriptor) }
-}
-
-final class TouchView: NSView {
-    var contacts: [Contact] = [] { didSet { needsDisplay = true } }
-    var label = "Waiting for touches" { didSet { needsDisplay = true } }
-    var target: Point? { didSet { needsDisplay = true } }
-    var calibrationTargets: [Point] = [] { didSet { needsDisplay = true } }
-    override var isFlipped: Bool { true }
-    override func draw(_ dirtyRect: NSRect) {
-        NSColor.windowBackgroundColor.setFill(); bounds.fill()
-        label.draw(at: NSPoint(x: 20, y: 20), withAttributes: [.font: NSFont.systemFont(ofSize: 20), .foregroundColor: NSColor.labelColor])
-        for other in calibrationTargets where other != target {
-            let point = NSPoint(x: other.x * bounds.width, y: other.y * bounds.height)
-            NSColor.secondaryLabelColor.withAlphaComponent(0.45).setStroke()
-            let circle = NSBezierPath(ovalIn: NSRect(x: point.x - 12, y: point.y - 12, width: 24, height: 24)); circle.lineWidth = 2; circle.stroke()
-        }
-        if let target {
-            let point = NSPoint(x: target.x * bounds.width, y: target.y * bounds.height)
-            NSColor.systemRed.setStroke()
-            let circle = NSBezierPath(ovalIn: NSRect(x: point.x - 15, y: point.y - 15, width: 30, height: 30)); circle.lineWidth = 3; circle.stroke()
-        }
-        for contact in contacts {
-            let point = NSPoint(x: contact.position.x * bounds.width, y: contact.position.y * bounds.height)
-            NSColor.systemBlue.setFill(); NSBezierPath(ovalIn: NSRect(x: point.x - 20, y: point.y - 20, width: 40, height: 40)).fill()
-            "\(contact.id)".draw(at: NSPoint(x: point.x + 24, y: point.y), withAttributes: [.foregroundColor: NSColor.labelColor])
-        }
-    }
-}
-
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     let source = LiveTouchSource()
@@ -499,7 +458,10 @@ if CommandLine.arguments.count == 7, CommandLine.arguments[1] == "--restore-watc
     if values.count == 5 { runRestoreWatchdog(vendorID: values[0], productID: values[1], feature: Array(values[2...4]).map(UInt8.init)) }
     exit(0)
 }
+if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--permission-status" { writePermissionStatus(to: CommandLine.arguments[2]) }
+if CommandLine.arguments.count == 2, CommandLine.arguments[1] == "--request-permissions" { requestPermissionsAndWait() }
 let app = NSApplication.shared
+let terminateSignal = quitOnTerminateSignal()
 // Replay never opens the HID device, so it can run alongside the live app.
 let isReplay = (CommandLine.arguments.count == 3 || CommandLine.arguments.count == 5) && CommandLine.arguments[1] == "--replay-touch"
 let instance = isReplay ? nil : SingleInstance()
