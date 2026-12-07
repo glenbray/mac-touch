@@ -34,22 +34,19 @@ struct PanelScroll {
     private var velocity = Point(x: 0, y: 0)
     private var travel = TravelHistory()
     private var coast: MomentumScroll?
-    private var coastVelocityFloor: Point?
     private var lastTick: Double?
     private var outputStarted = false
     private var finalizing = false
-    private var startOnCoast = false
-    private var touchDuringCoast: Double?
-    private var coastTouchWasPair = false
-    private var catchHeld = false
+    /// This touch stopped a coast, so it is not a tap.
+    private var caught = false
     private var anchor = Point(x: 0, y: 0)
     private var settings: GestureSettings
     init(settings: GestureSettings) { self.settings = settings }
     /// A scroll the system still considers open, or finger travel not yet sent.
     private var pendingOutput: Bool { outputStarted || unsent.x != 0 || unsent.y != 0 }
-    var engaged: Bool { tracking || coast != nil || finalizing || touchDuringCoast != nil || catchHeld || pendingOutput }
+    var engaged: Bool { tracking || coast != nil || finalizing || caught || pendingOutput }
     var trackedFingerIDs: Set<Int> { Set(fingers.keys) }
-    var diagnosticState: String { "tracking=\(tracking) decision=\(decision) coast=\(coast != nil) catch=\(catchHeld) finalizing=\(finalizing)" }
+    var diagnosticState: String { "tracking=\(tracking) decision=\(decision) coast=\(coast != nil) catch=\(caught) finalizing=\(finalizing)" }
     func inQuietPeriod(at time: Double) -> Bool { time - lastScroll < 0.5 }
     var hasMomentum: Bool { tracking || coast != nil || finalizing || pendingOutput }
     private func distance(_ p: Point) -> Double { hypot(p.x * settings.displayWidthMM, p.y * settings.displayHeightMM) }
@@ -62,16 +59,14 @@ struct PanelScroll {
     mutating func advance(_ frame: TouchFrame, landed: Double? = nil) -> [GestureEvent] {
         if frame.isTimer { return tick(frame.time, contacts: frame.contacts) }
         var events: [GestureEvent] = []
-        if coast != nil && !frame.contacts.isEmpty && touchDuringCoast == nil {
-            touchDuringCoast = frame.time; coastTouchWasPair = false; catchHeld = true
-            coast = nil
+        if coast != nil && !frame.contacts.isEmpty {
+            coast = nil; caught = true
             if outputStarted { outputStarted = false; events.append(.momentumEnd) }
         }
         if !tracking && frame.contacts.count == 2 {
             tracking = true; finalizing = false; pairStart = frame.time; lastActivity = frame.time; firstTouch = landed ?? frame.time
             lastBoth = frame.time
-            startOnCoast = touchDuringCoast != nil; coastTouchWasPair = startOnCoast
-            decision = .undecided; fingers = [:]; pinchConfirmations = 0; liftPinchConfirmations = 0; coastVelocityFloor = nil
+            decision = .undecided; fingers = [:]; pinchConfirmations = 0; liftPinchConfirmations = 0
             firstMove = nil; movedTogether = false; sentInPair = Point(x: 0, y: 0); travel.start(at: frame.time - 1.0 / 60)
             uncommitted = Point(x: 0, y: 0); represented = Point(x: 0, y: 0)
             let a = frame.contacts[0].position, b = frame.contacts[1].position
@@ -165,15 +160,10 @@ struct PanelScroll {
                     previousDistance = distanceNow
                 }
                 if decision == .scroll {
-                    let previousCoast = coast?.velocity
-                    if coast != nil { coast = nil }
                     unsent = add(unsent, uncommitted); uncommitted = Point(x: 0, y: 0)
                     let nextVelocity = travel.velocity(at: frame.time, width: settings.displayWidthMM, height: settings.displayHeightMM)
                     // Repeated frozen reports carry no new velocity evidence.
-                    if !deltas.isEmpty && distance(nextVelocity) > 0 {
-                        if let previousCoast, dot(previousCoast, nextVelocity) > 0 { coastVelocityFloor = previousCoast }
-                        velocity = nextVelocity
-                    }
+                    if !deltas.isEmpty && distance(nextVelocity) > 0 { velocity = nextVelocity }
                     lastScroll = frame.time
                 }
             }
@@ -188,11 +178,7 @@ struct PanelScroll {
                 if decision == .scroll { finalizing = true }
             }
         }
-        if !tracking, frame.contacts.isEmpty, let touch = touchDuringCoast {
-            if !coastTouchWasPair && frame.time - touch < 0.15 { coast = nil; touchDuringCoast = nil; if outputStarted { outputStarted = false; events.append(.momentumEnd) } }
-            else { touchDuringCoast = nil }
-        }
-        if !tracking && frame.contacts.isEmpty { catchHeld = false }
+        if !tracking && frame.contacts.isEmpty { caught = false }
         return events
     }
     private mutating func tick(_ time: Double, contacts: [Contact]) -> [GestureEvent] {
@@ -200,7 +186,6 @@ struct PanelScroll {
         var events: [GestureEvent] = []
         if tracking && contacts.isEmpty && time - lastActivity >= 0.06 {
             tracking = false
-            catchHeld = false
             switch decision {
             case .pinch: events.append(.gestureEnd)
             case .undecided:
@@ -210,17 +195,13 @@ struct PanelScroll {
                 // apart must stay down together for longer.
                 let together = lastBoth - pairStart, apart = pairStart - firstTouch
                 let still = fingers.values.allSatisfy { distance(minus($0.current, $0.origin)) <= settings.movementTolerance }
-                if !startOnCoast && time - pairStart <= 0.31 && (together >= 0.08 || (together >= 0.02 && apart <= 0.06)) && firstTouch - lastScroll >= 0.5 && fingers.count == 2 && still {
+                if !caught && time - pairStart <= 0.31 && (together >= 0.08 || (together >= 0.02 && apart <= 0.06)) && firstTouch - lastScroll >= 0.5 && fingers.count == 2 && still {
                     events += [.move(anchor), .buttonDown(anchor, button: 1, clickCount: 1), .buttonUp(anchor, button: 1, clickCount: 1)]
                 }
             case .scroll: finalizing = true
             }
-            if startOnCoast && decision == .undecided { touchDuringCoast = nil }
+            caught = false
             fingers = [:]
-        }
-        if let touch = touchDuringCoast, !contacts.isEmpty, time - touch >= 0.15 && decision == .undecided {
-            coast = nil; touchDuringCoast = nil
-            if outputStarted { outputStarted = false; events.append(.momentumEnd) }
         }
         let distanceLeft = hypot(unsent.x * settings.displayWidthPoints, unsent.y * settings.displayHeightPoints)
         // A rounding residue is not travel; left in place it reads as pending output for ever.
@@ -237,11 +218,9 @@ struct PanelScroll {
             let speed = hypot(velocity.x * settings.displayWidthPoints, velocity.y * settings.displayHeightPoints)
             if speed >= settings.momentumStartSpeed {
                 // The native trackpad's first momentum samples commonly exceed
-                // the final contact samples. Increase glide with swipe speed,
-                // while preserving (not multiplying) an interrupted coast.
+                // the final contact samples. Increase glide with swipe speed.
                 let gain = 1 + min(3, max(0, (speed - settings.momentumStartSpeed) / 350))
                 var launch = scale(velocity, gain)
-                if let floor = coastVelocityFloor, dot(floor, launch) > 0 && distance(floor) > distance(launch) { launch = floor }
                 // A very short, quick movement can have a high instantaneous
                 // velocity without intending a screen-length fling. Limit the
                 // integrated coast by the observed finger travel, allowing a
@@ -251,7 +230,6 @@ struct PanelScroll {
                 let maximumSpeed = travel * maximumRatio * max(settings.momentumDecay, 0.001)
                 let launchSpeed = hypot(launch.x * settings.displayWidthPoints, launch.y * settings.displayHeightPoints)
                 if launchSpeed > maximumSpeed { launch = scale(launch, maximumSpeed / launchSpeed) }
-                coastVelocityFloor = nil
                 coast = MomentumScroll(velocityX: launch.x, velocityY: launch.y, time: time,
                                        decayPerSecond: settings.momentumDecay, minimumSpeed: settings.momentumMinimumSpeed,
                                        width: settings.displayWidthPoints, height: settings.displayHeightPoints)

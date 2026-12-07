@@ -125,7 +125,7 @@ final class ScrollSequenceInvariantTests: XCTestCase {
                             for frame in first + second { harness.feed(frame) }
                             harness.runTicks(until: second.last!.time + 6)
                             cases += 1
-                            if harness.scrollOpen || harness.engine.hasMomentum {
+                            if harness.scrollOpen || harness.engine.hasMomentum || harness.engine.panel.engaged {
                                 failures.append("\(motion) duration=\(duration) displacement=\(displacement) follow=\(follow) gap=\(String(format: "%.4f", gap)) open=\(harness.scrollOpen) \(harness.engine.diagnosticState)")
                             }
                         }
@@ -133,7 +133,33 @@ final class ScrollSequenceInvariantTests: XCTestCase {
                 }
             }
         }
-        XCTAssertTrue(failures.isEmpty, "\(failures.count) of \(cases) sequences left a scroll open or the ticker running, e.g. \(failures.prefix(12))")
+        XCTAssertTrue(failures.isEmpty, "\(failures.count) of \(cases) sequences left a scroll open, the ticker running or the panel path engaged, e.g. \(failures.prefix(12))")
+    }
+    /// A swipe that landed on a coast left the panel path engaged for good, so
+    /// the next one-finger tap was swallowed.
+    func testTapClicksAfterASwipeThatInterruptedACoast() {
+        var harness = Harness()
+        let first = Self.swipe(at: 0.1, duration: 0.08, displacement: -0.2, motion: .reported)
+        let second = Self.swipe(at: first.last!.time + 0.1, duration: 0.2, displacement: 0.2, motion: .reported)
+        for frame in first + second { harness.feed(frame) }
+        harness.runTicks(until: second.last!.time + 6)
+        let tap = Self.single(at: second.last!.time + 6, duration: 0.1)
+        for frame in tap { harness.feed(frame) }
+        harness.runTicks(until: tap.last!.time + 1)
+        XCTAssertEqual(harness.buttons, 1)
+    }
+    /// The same stale state let the page coast on under the next finger.
+    func testTouchStopsTheCoastOfASwipeThatInterruptedACoast() {
+        var harness = Harness()
+        let first = Self.swipe(at: 0.1, duration: 0.08, displacement: -0.2, motion: .reported)
+        let second = Self.swipe(at: first.last!.time + 0.1, duration: 0.08, displacement: -0.2, motion: .reported)
+        let hold = Self.single(at: second.last!.time + 0.3, duration: 0.6)
+        for frame in first + second { harness.feed(frame) }
+        harness.runTicks(until: hold[0].time)
+        XCTAssertTrue(harness.scrollOpen, "the second swipe should still be coasting")
+        for frame in hold.prefix(20) { harness.feed(frame) }
+        XCTAssertFalse(harness.scrollOpen)
+        XCTAssertFalse(harness.engine.hasMomentum)
     }
     /// The sequence behind a band that stayed above a page: two fingers come
     /// back down just after a swipe lifts, before the release has resolved,
