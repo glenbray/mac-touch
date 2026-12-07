@@ -100,12 +100,15 @@ export async function openPage(browser, url, bounds) {
   };
   for (let i = 0; i < 100 && !(await evaluate("typeof __mt === 'object'").catch(() => false)); i++) await sleep(100);
   const { windowId } = await browser.send('Browser.getWindowForTarget', { targetId });
-  await browser.send('Browser.setWindowBounds', { windowId, bounds: { windowState: 'normal' } });
+  const normal = () => browser.send('Browser.setWindowBounds', { windowId, bounds: { windowState: 'normal' } });
+  await normal();
   const screen = await evaluate('({ left: screen.availLeft, top: screen.availTop, width: screen.availWidth, height: screen.availHeight })');
-  await browser.send('Browser.setWindowBounds', { windowId, bounds: bounds(screen) });
+  // A double-click on a title bar maximises the window; layout puts it back.
+  const layout = async () => { await normal(); await browser.send('Browser.setWindowBounds', { windowId, bounds: bounds(screen) }); };
+  await layout();
   await sleep(400);
   const front = async () => { await browser.send('Target.activateTarget', { targetId }); await send('Page.bringToFront'); await sleep(250); };
-  return { targetId, send, evaluate, front };
+  return { targetId, send, evaluate, front, layout };
 }
 
 // Screen position of the page's top-left corner, taken from a synthetic mouse

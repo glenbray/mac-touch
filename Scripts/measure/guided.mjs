@@ -35,21 +35,26 @@ export async function guidedMode(out, { port, profile, pageURL, app, keep, only,
     if (!(await run('pgrep', ['-f', 'mac-touch --diagnose-touch-until-quit']).catch(() => null))) throw new Error('mac-touch did not start touch input: check its permissions and that the panel is connected');
     await guide.front();
     await guide.evaluate('__mt.reset()');
-    await show('mac-touch check, about 5 minutes', 'Tap this dark window with one finger to start.', 'Each step then shows here with a countdown. Touch only the lower window after that.');
+    await show('mac-touch check, about 5 minutes', 'Tap this dark window once with one finger to start.', 'Then do every gesture in the green window below, never in this one. Do not resize or full-screen either window.');
     for (let waited = 0; !startNow && !(await guide.evaluate('(__mt.counts.click || 0) + (__mt.counts.keydown || 0)')); waited++) {
       if (waited > waitSeconds * 2) throw new Error('nobody started the guided run');
       await sleep(500);
     }
-    await page.front();
+    // The instruction window must never cover the test page: a covered page records nothing.
+    const arrange = async () => { await guide.layout(); await page.layout(); await page.front(); };
     await page.evaluate('__mt.blockMenu = true');
+    await page.evaluate("document.body.insertAdjacentHTML('beforeend', '<div style=\"position:fixed;right:12px;bottom:12px;padding:6px 14px;border-radius:8px;background:#fff;color:#000;font:600 22px system-ui;pointer-events:none;user-select:none\">GESTURES GO IN THIS WINDOW</div>')");
     for (const [index, step] of steps.entries()) {
+      await arrange();
       await prepare(page, step.place, step.scale || 1);
-      for (let left = 4; left > 0; left--) { await show('Next, step ' + (index + 1) + ' of ' + steps.length + ' (wait)', step.text, 'Starts in ' + left + ' s. Touch only the lower window.'); await sleep(1000); }
+      for (let left = 4; left > 0; left--) { await show('Next, step ' + (index + 1) + ' of ' + steps.length + ' (wait)', step.text, 'Starts in ' + left + ' s. Gesture in the green window below, not here.'); await sleep(1000); }
       await page.evaluate('__mt.reset()');
       const before = await page.evaluate('__mt.dump()'), started = Date.now(), bands = [];
+      let covered = 0;
       while (Date.now() - started < step.seconds * 1000) {
+        if (await page.evaluate("document.visibilityState !== 'visible'")) { covered++; await arrange(); }
         const left = Math.ceil(step.seconds - (Date.now() - started) / 1000);
-        await show('GO, step ' + (index + 1) + ' of ' + steps.length, step.text, left + ' s left');
+        await show('GO, step ' + (index + 1) + ' of ' + steps.length, step.text, left + ' s left. Gesture in the green window below.');
         if (step.place === 'top') bands.push([Date.now() - started, await band(page)]);
         // Each pinch starts from the same zoom, so one pinch cannot hide the next at the zoom limit.
         if (step.rezoom && await page.evaluate('visualViewport.scale !== ' + (step.scale || 1) + ' && performance.now() - (__mt.wheel.at(-1)?.[0] ?? 0) > 700')) {
@@ -61,7 +66,7 @@ export async function guidedMode(out, { port, profile, pageURL, app, keep, only,
       await sleep(3000);
       const after = await page.evaluate('__mt.dump()');
       const bandEnd = step.place === 'top' ? await band(page) : null;
-      const row = { step: step.id, ...summarise(before, after), bandMax: bands.length ? Math.max(...bands.map(b => b[1] ?? 0)) : null, bandEnd };
+      const row = { step: step.id, covered, ...summarise(before, after), bandMax: bands.length ? Math.max(...bands.map(b => b[1] ?? 0)) : null, bandEnd };
       rows.push(row);
       await writeFile(path.join(out, 'guided-' + step.id + '.json'), JSON.stringify({ step, startedWall: started / 1000, originWall: (await page.evaluate('performance.timeOrigin')) / 1000, row, before, after, bands }, null, 1));
       console.log(JSON.stringify(row));
