@@ -22,6 +22,8 @@ final class ReplayInput {
     private var originalCursor: CGPoint?
     private var targetHitPID: Int32?
     private var diagnostic: TouchDiagnostic?
+    private var timers: [DispatchSourceTimer] = []
+    private var late = 0.0
     init(path: String, tracePath: String? = nil) throws {
         resultURL = URL(fileURLWithPath: path + ".result.json")
         file = try JSONDecoder().decode(File.self, from: Data(contentsOf: URL(fileURLWithPath: path)))
@@ -70,14 +72,18 @@ final class ReplayInput {
         writeResult(status: "running")
         let first = file.reports[0].time
         startWall = ProcessInfo.processInfo.systemUptime + 2
+        // asyncAfter may run a tenth of its delay late, which plays 0.1 s of reports in one burst.
         for report in file.reports {
-            let delay = max(0, report.time - first) + 2
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.receive(report) }
+            let timer = DispatchSource.makeTimerSource(flags: .strict, queue: .main)
+            timer.schedule(deadline: .now() + max(0, report.time - first) + 2, leeway: .nanoseconds(0))
+            timer.setEventHandler { [weak self] in self?.receive(report) }
+            timer.resume(); timers.append(timer)
         }
         let duration = max(0, file.reports.last!.time - first)
         DispatchQueue.main.asyncAfter(deadline: .now() + duration + 8) { NSApp.terminate(nil) }
     }
     private func receive(_ report: Record) {
+        late = max(late, ProcessInfo.processInfo.systemUptime - startWall - (report.time - file.reports[0].time))
         guard let id = report.bytes.first, let decoded = try? descriptor.decode(reportID: Int(id), payload: Data(report.bytes.dropFirst())) else { return }
         if offset == nil, let point = decoded.contacts.first?.position {
             offset = Point(x: (file.targetX - bounds.minX) / bounds.width - point.x,
@@ -120,6 +126,7 @@ final class ReplayInput {
         var result: [String: Any] = ["status": status, "accessibility": EventPoster.accessibilityGranted, "posted": posted]
         if let failure { result["error"] = failure }
         if let targetHitPID { result["targetHitPID"] = targetHitPID }
+        result["lateMs"] = (late * 10000).rounded() / 10
         if let data = try? JSONSerialization.data(withJSONObject: result, options: [.prettyPrinted, .sortedKeys]) { try? data.write(to: resultURL, options: .atomic) }
     }
     func stop() {

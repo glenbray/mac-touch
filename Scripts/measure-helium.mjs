@@ -117,7 +117,8 @@ async function replayMode(out) {
     const replay = JSON.parse(await readFile(file, 'utf8'));
     replay.targetPID = pid;
     await writeFile(file, JSON.stringify(replay));
-    await page.evaluate('__mt.reset()');
+    // The page keeps its context menu shut. An open one takes the wheel events of every replay after it.
+    await page.evaluate('__mt.blockMenu = true; __mt.reset()');
     const before = await page.evaluate('__mt.dump()');
     // The app writes its state next to the replay file and quits by itself.
     // Waiting on that file works where "open -W" cannot block on the app.
@@ -134,7 +135,7 @@ async function replayMode(out) {
     await sleep(700);
     const after = await page.evaluate('__mt.dump()');
     const seen = bands.filter(b => b !== null);
-    const row = { replay: spec.text, status: result.status + (result.error ? ' (' + result.error + ')' : ''), ...summarise(before, after),
+    const row = { replay: spec.text, status: result.status + (result.error ? ' (' + result.error + ')' : ''), lateMs: result.lateMs, ...summarise(before, after),
                   bandMax: seen.length ? Math.max(...seen) : null, bandEnd: spec.place === 'top' ? await band(page) : null, ...await traceSummary(trace) };
     rows.push(row);
     await writeFile(path.join(out, index + '-' + spec.label + '.measure.json'), JSON.stringify({ spec: { ...spec, reports: undefined }, target, origin, row, before, after, bands }, null, 1));
