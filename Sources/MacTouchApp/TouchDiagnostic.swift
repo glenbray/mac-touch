@@ -13,7 +13,7 @@ final class TouchDiagnostic {
         let descriptor = open(path, O_WRONLY | O_CREAT | O_EXCL, S_IRUSR | S_IWUSR)
         guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         file = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
-        let types: [CGEventType] = [.leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp, .leftMouseDragged, .rightMouseDragged, .scrollWheel]
+        let types: [CGEventType] = [.mouseMoved, .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp, .leftMouseDragged, .rightMouseDragged, .scrollWheel]
         let mask = types.reduce(CGEventMask(0)) { $0 | (1 << $1.rawValue) }
         guard let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .tailAppendEventTap, options: .listenOnly, eventsOfInterest: mask, callback: { _, type, event, context in
             guard let context else { return Unmanaged.passUnretained(event) }
@@ -25,6 +25,7 @@ final class TouchDiagnostic {
                                 "eventTimestampNanoseconds": event.timestamp,
                                 "phase": event.getIntegerValueField(.scrollWheelEventScrollPhase),
                                 "momentumPhase": event.getIntegerValueField(.scrollWheelEventMomentumPhase),
+                                "x": event.location.x, "y": event.location.y,
                                 "dx": event.getIntegerValueField(.scrollWheelEventPointDeltaAxis2),
                                 "dy": event.getIntegerValueField(.scrollWheelEventPointDeltaAxis1),
                                 "sourcePID": event.getIntegerValueField(.eventSourceUnixProcessID),
@@ -50,6 +51,14 @@ final class TouchDiagnostic {
     func record(_ frame: TouchFrame) {
         write(["kind": "touch", "uptime": ProcessInfo.processInfo.systemUptime,
                "contacts": frame.contacts.map { ["id": $0.id, "x": $0.position.x, "y": $0.position.y] }])
+    }
+    func posted(_ event: CGEvent) {
+        let current = CGEvent(source: nil)?.location ?? .zero
+        write(["kind": "posted", "uptime": ProcessInfo.processInfo.systemUptime,
+               "type": event.type.rawValue, "x": event.location.x, "y": event.location.y,
+               "cursorX": current.x, "cursorY": current.y,
+               "phase": event.getIntegerValueField(.scrollWheelEventScrollPhase),
+               "momentumPhase": event.getIntegerValueField(.scrollWheelEventMomentumPhase)])
     }
     func report(id: Int, data: Data, time: Double) {
         write(["kind": "hid-report", "uptime": ProcessInfo.processInfo.systemUptime,

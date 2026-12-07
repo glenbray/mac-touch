@@ -18,9 +18,9 @@ public struct EventPoster {
     private let pointerLocation: () -> CGPoint?
     private let send: (CGEvent) -> Void
     private let trusted: () -> Bool
-    public init(displayBounds: CGRect) {
+    public init(displayBounds: CGRect, observer: ((CGEvent) -> Void)? = nil) {
         self.init(displayBounds: displayBounds, pointerLocation: { CGEvent(source: nil)?.location },
-                  send: { $0.post(tap: .cghidEventTap) }, trusted: { Self.accessibilityGranted })
+                  send: { observer?($0); $0.post(tap: .cghidEventTap) }, trusted: { Self.accessibilityGranted })
     }
     init(displayBounds: CGRect, pointerLocation: @escaping () -> CGPoint?,
          send: @escaping (CGEvent) -> Void, trusted: @escaping () -> Bool) {

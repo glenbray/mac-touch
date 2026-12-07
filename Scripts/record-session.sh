@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 root="$(dirname "$(cd "$(dirname "$0")" && pwd -P)")"
-out="${1:-/Users/glen/Documents/projects/firstmate/data/mac-touch-v1/gesture-session.jsonl}"
+out="${1:-/tmp/mac-touch-gesture-session.jsonl}"
 if [[ -e "$out" ]]; then echo "Refusing to overwrite $out" >&2; exit 1; fi
 swift build --package-path "$root" --product touch-recorder >/dev/null
 "$root/.build/debug/touch-recorder" "$out" 120 ${2:+"$2"} &

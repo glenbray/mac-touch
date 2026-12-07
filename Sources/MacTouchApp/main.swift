@@ -93,8 +93,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var calibrationAwaitingFinalLift = false
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
-        if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--replay-touch" {
-            do { let replay = try ReplayInput(path: CommandLine.arguments[2]); replayInput = replay; replay.start() }
+        if (CommandLine.arguments.count == 3 || CommandLine.arguments.count == 5), CommandLine.arguments[1] == "--replay-touch" {
+            let trace = CommandLine.arguments.count == 5 && CommandLine.arguments[3] == "--trace" ? CommandLine.arguments[4] : nil
+            do { let replay = try ReplayInput(path: CommandLine.arguments[2], tracePath: trace); replayInput = replay; replay.start() }
             catch { fputs("Could not start touch replay: \(error)\n", stderr); NSApp.terminate(nil) }
             return
         }
@@ -122,12 +123,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if case LiveTouchError.disconnected = error { self.disable(deviceDisconnected: true); self.deviceMonitor.refresh() }
             else { self.fail(error) }
         }
-        if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--diagnose-touch" {
+        if CommandLine.arguments.count == 3, ["--diagnose-touch", "--diagnose-touch-until-quit"].contains(CommandLine.arguments[1]) {
             do { diagnostic = try TouchDiagnostic(path: CommandLine.arguments[2]) }
             catch { fputs("Could not start diagnostic: \(error)\n", stderr); NSApp.terminate(nil); return }
             enable()
             if !enabled { NSApp.terminate(nil); return }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 20) { NSApp.terminate(nil) }
+            if CommandLine.arguments[1] == "--diagnose-touch" { DispatchQueue.main.asyncAfter(deadline: .now() + 20) { NSApp.terminate(nil) } }
             return
         }
         if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--guided-touch" {
@@ -284,7 +285,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             settings.displayWidthPoints = bounds.width; settings.displayHeightPoints = bounds.height
             settings.doubleTapInterval = max(NSEvent.doubleClickInterval, 0.4)
             engine = GestureEngine(settings: settings)
-            poster = EventPoster(displayBounds: CGDisplayBounds(number))
+            let trace = diagnostic
+            poster = EventPoster(displayBounds: CGDisplayBounds(number), observer: { trace?.posted($0) })
             let key = "calibration-\(profile.vendorID)-\(profile.productID)-\(displayIdentity(number))"
             let saved = defaults.data(forKey: key).flatMap { try? JSONDecoder().decode(Calibration.self, from: $0) }
             calibration = saved.flatMap { $0.isPlausible ? $0 : nil } ?? .identity
@@ -499,7 +501,7 @@ if CommandLine.arguments.count == 7, CommandLine.arguments[1] == "--restore-watc
 }
 let app = NSApplication.shared
 // Replay never opens the HID device, so it can run alongside the live app.
-let isReplay = CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--replay-touch"
+let isReplay = (CommandLine.arguments.count == 3 || CommandLine.arguments.count == 5) && CommandLine.arguments[1] == "--replay-touch"
 let instance = isReplay ? nil : SingleInstance()
 if !isReplay && instance == nil {
     let alert = NSAlert(); alert.messageText = "mac-touch is already running"
