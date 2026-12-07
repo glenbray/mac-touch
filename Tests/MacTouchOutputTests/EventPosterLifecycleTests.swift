@@ -34,6 +34,34 @@ final class EventPosterLifecycleTests: XCTestCase {
         XCTAssertEqual(events.dropFirst(3).map(\.location), Array(repeating: cursor, count: 8))
     }
 
+    func testMouseThatMovesJustAfterTheLiftHandsTheCoastOverAtOnce() throws {
+        var poster = makePoster()
+        let fingers = CGPoint(x: 200, y: 300)
+        try poster.post(.gestureLocation(Point(x: 0.2, y: 0.3)))
+        cursor = fingers
+        try poster.post(.scroll(dx: 0, dy: 0.02))
+        try poster.post(.momentum(dx: 0, dy: 0.01))
+        clock = 0.05
+        cursor = CGPoint(x: 900, y: 50)
+        try poster.post(.momentum(dx: 0, dy: 0.01))
+        try poster.post(.momentum(dx: 0, dy: 0.01))
+        // The finger phase ends where it ran, so the window under the fingers
+        // sees its end. Momentum events stay with that window wherever they land.
+        XCTAssertEqual(phases, [128, 1, 2, 2, 4, 0, 0])
+        XCTAssertEqual(momentumPhases, [0, 0, 0, 0, 0, 1, 2])
+        XCTAssertEqual(events.dropFirst(3).map(\.location), [fingers, fingers, fingers, cursor])
+    }
+
+    func testFingerScrollEndsWhereItRanAfterTheMouseMoved() throws {
+        var poster = makePoster()
+        try poster.post(.gestureLocation(Point(x: 0.2, y: 0.3)))
+        try poster.post(.scroll(dx: 0, dy: 0.02))
+        cursor = CGPoint(x: 900, y: 50)
+        try poster.post(.scrollEnd)
+        XCTAssertEqual(phases, [128, 1, 2, 4, 128, 8])
+        XCTAssertEqual(events[3].location, CGPoint(x: 200, y: 300))
+    }
+
     func testSwipeOnACoastEndsItFirst() throws {
         var poster = makePoster()
         try poster.post(.scroll(dx: 0, dy: 0.02))

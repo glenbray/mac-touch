@@ -23,6 +23,7 @@ public struct EventPoster {
     /// holds its overscroll stretch until the finger phase ends, so it ends soon.
     static let coastHandover = 0.3
     private let now: () -> Double
+    private var lastWheel = CGPoint.zero
     private var residualX = 0.0, residualY = 0.0
     private let pointerLocation: () -> CGPoint?
     private let send: (CGEvent) -> Void
@@ -69,8 +70,8 @@ public struct EventPoster {
             guard delta != (0, 0) else { return }
             switch wheel {
             case .idle, .fingers: try postFingers(delta); wheel = .lifted(at: now())
-            case .lifted(let at) where now() - at < Self.coastHandover: try postFingers(delta); wheel = .lifted(at: at)
-            case .lifted: try postWheel(phase: 4); try postWheel(delta, momentum: 1); wheel = .coasting
+            case .lifted(let at) where now() - at < Self.coastHandover && !pointerMoved: try postFingers(delta); wheel = .lifted(at: at)
+            case .lifted: try postWheel(phase: 4, at: lastWheel); try postWheel(delta, momentum: 1, at: lastWheel); wheel = .coasting
             case .coasting: try postWheel(delta, momentum: 2)
             }
             return
@@ -119,16 +120,24 @@ public struct EventPoster {
         wheel = .idle; residualX = 0; residualY = 0
         switch was {
         case .idle: return
-        case .fingers, .lifted: try postWheel(phase: 4)
+        case .fingers, .lifted: try postWheel(phase: 4, at: lastWheel)
         case .coasting: try postWheel(momentum: 3)
         }
         try postWheel(phase: 128); try postWheel(phase: 8)
     }
-    private func postWheel(_ delta: (Int32, Int32) = (0, 0), phase: Int64 = 0, momentum: Int64 = 0, at start: CGPoint? = nil) throws {
+    /// A mouse moved the pointer since the last wheel event. The finger phase goes
+    /// to the window under each event, so it ends where it ran and the coast
+    /// carries on in the momentum phase, which stays with that window.
+    private var pointerMoved: Bool {
+        guard let pointer = pointerLocation() else { return false }
+        return hypot(pointer.x - lastWheel.x, pointer.y - lastWheel.y) > 1
+    }
+    private mutating func postWheel(_ delta: (Int32, Int32) = (0, 0), phase: Int64 = 0, momentum: Int64 = 0, at place: CGPoint? = nil) throws {
         guard let event = Self.scrollEvent(x: delta.0, y: delta.1, phase: phase, momentum: momentum) else { throw PostingError.cannotCreateEvent }
-        // Posting a wheel event at a stale location moves the system cursor
-        // back there, preventing a mouse from moving during a long glide.
-        event.location = start ?? pointerLocation() ?? gestureLocation
+        // A wheel event takes the pointer to its location, so one posted at a
+        // stale location fights a mouse that moves during a long glide.
+        lastWheel = place ?? pointerLocation() ?? gestureLocation
+        event.location = lastWheel
         Self.mark(event); send(event)
     }
     private static func mark(_ event: CGEvent) { event.setIntegerValueField(.eventSourceUserData, value: syntheticMarker) }
