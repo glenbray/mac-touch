@@ -7,6 +7,7 @@
 // or from real fingers in guided mode.
 //
 //   node Scripts/measure-helium.mjs replay flick nudge:top overscroll,two-tap@0.065:top
+//   node Scripts/measure-helium.mjs native flick flick,tap@0.15
 //   node Scripts/measure-helium.mjs guided
 //   node Scripts/measure-helium.mjs probe
 //
@@ -14,8 +15,12 @@
 // pause in seconds between the scenarios of a list. Places: page (default,
 // the middle of the page), top, text, tap, side, wide. A path to a recorded
 // capture (*.json) in place of a scenario replays each of its gestures.
+// Native mode plays the same replays into a plain AppKit scroll view instead
+// of Helium and reports how far the view moved.
 //
-// Options: --out DIR (default: a new directory under the system temp dir),
+// Options: --out DIR (default: a new directory under the system temp dir;
+// keep it out of Documents, Desktop and Downloads, where the app stops at a
+// macOS privacy prompt when it reads the replay file),
 // --port N, --profile DIR, --app PATH (another build of MacTouch.app),
 // --scale N (page zoom before a replay), --keep (leave Helium open), and for
 // guided mode --steps a,b, --wait SECONDS and --start-now (no tap to start).
@@ -29,6 +34,7 @@ import os from 'node:os';
 import { sleep, run, openHelium, openPage, contentOrigin, band, prepare } from './measure/browser.mjs';
 import { summarise, traceSummary } from './measure/metrics.mjs';
 import { guidedMode } from './measure/guided.mjs';
+import { nativeMode } from './measure/native.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
@@ -74,25 +80,32 @@ async function recordedGestures(file) {
   return gestures;
 }
 
-async function replayMode(out) {
-  if (!args.length) throw new Error('replay needs at least one scenario');
-  const simulator = path.join((await run('swift', ['build', '--package-path', root, '--show-bin-path'])).stdout.trim(), 'panel-simulator');
-  const descriptor = (await readFile(path.join(root, 'Sources/PanelSimulator/Fixtures/sis-descriptor.bin'))).toString('base64');
-  const { browser, pid } = await openHelium(helium);
-  const page = await openPage(browser, pageURL, s => ({ left: s.left + 200, top: s.top + 30, width: Math.min(1500, s.width - 400), height: s.height - 60 }));
-  const display = await page.evaluate('({ width: screen.width, height: screen.height })');
+const simulatorPath = async () => path.join((await run('swift', ['build', '--package-path', root, '--show-bin-path'])).stdout.trim(), 'panel-simulator');
+const descriptorBase64 = async () => (await readFile(path.join(root, 'Sources/PanelSimulator/Fixtures/sis-descriptor.bin'))).toString('base64');
+
+// The replays named on the command line. In Helium a recorded gesture plays
+// where it was made, so its first contact needs no shift.
+async function replaySpecs(display) {
+  if (!args.length) throw new Error(mode + ' needs at least one scenario');
   const specs = [];
   for (const text of args) {
     const [rest, place = 'page'] = text.split(':'), [names, gap = '0.6'] = rest.split('@');
     if (!names.endsWith('.json')) { specs.push({ text, label: names.replaceAll(',', '+'), names: names.split(','), gap: Number(gap), place }); continue; }
-    // A recorded gesture plays where it was made, so the first contact needs no shift.
     for (const [number, reports] of (await recordedGestures(names)).entries()) {
       const touch = reports.find(r => r.bytes[61] > 0)?.bytes;
       if (!touch) continue;
-      const target = { x: Math.round((touch[3] | touch[4] << 8) / 4095 * display.width), y: Math.round((touch[5] | touch[6] << 8) / 4095 * display.height) };
+      const target = display && { x: Math.round((touch[3] | touch[4] << 8) / 4095 * display.width), y: Math.round((touch[5] | touch[6] << 8) / 4095 * display.height) };
       specs.push({ text: path.basename(names, '.json') + '#' + number + ':' + place, label: path.basename(names, '.json') + '-' + number, reports, target, place });
     }
   }
+  return specs;
+}
+
+async function replayMode(out) {
+  const simulator = await simulatorPath(), descriptor = await descriptorBase64();
+  const { browser, pid } = await openHelium(helium);
+  const page = await openPage(browser, pageURL, s => ({ left: s.left + 200, top: s.top + 30, width: Math.min(1500, s.width - 400), height: s.height - 60 }));
+  const specs = await replaySpecs(await page.evaluate('({ width: screen.width, height: screen.height })'));
   const rows = [];
   for (const [index, spec] of specs.entries()) {
     await page.front();
@@ -109,7 +122,7 @@ async function replayMode(out) {
     // The app writes its state next to the replay file and quits by itself.
     // Waiting on that file works where "open -W" cannot block on the app.
     const state = async () => JSON.parse(await readFile(file + '.result.json', 'utf8').catch(() => '{"status":"starting"}'));
-    await rm(file + '.result.json', { force: true });
+    for (const stale of [file + '.result.json', trace]) await rm(stale, { force: true });
     await run('open', ['-n', app, '--args', '--replay-touch', file, '--trace', trace]);
     const deadline = Date.now() + (replay.reports.at(-1).time - replay.reports[0].time + 25) * 1000, bands = [];
     let result = await state();
@@ -150,8 +163,9 @@ async function probeMode() {
 const out = outOption || await mkdtemp(path.join(os.tmpdir(), 'mac-touch-measure-'));
 await mkdir(out, { recursive: true });
 if (mode === 'replay') await replayMode(out);
+else if (mode === 'native') await nativeMode(out, { app, simulator: await simulatorPath(), descriptor: await descriptorBase64(), specs: await replaySpecs(null) });
 else if (mode === 'guided') await guidedMode(out, { ...helium, app, keep, only, waitSeconds, startNow });
 else if (mode === 'probe') await probeMode();
-else { console.error('usage: measure-helium.mjs replay <scenario...> | guided [--steps a,b] | probe'); process.exit(2); }
+else { console.error('usage: measure-helium.mjs replay <scenario...> | native <scenario...> | guided [--steps a,b] | probe'); process.exit(2); }
 console.log('results in ' + out);
 process.exit(0);

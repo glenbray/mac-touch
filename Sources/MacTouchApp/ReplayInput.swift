@@ -43,10 +43,20 @@ final class ReplayInput {
     }
     func start() {
         if let expectedPID = file.targetPID {
-            var hit: AXUIElement?
-            let status = AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(file.targetX), Float(file.targetY), &hit)
-            var pid: pid_t = 0
-            if let hit { AXUIElementGetPid(hit, &pid) }
+            func hitTest() -> (AXError, pid_t) {
+                var hit: AXUIElement?, pid: pid_t = 0
+                let status = AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(file.targetX), Float(file.targetY), &hit)
+                if let hit { AXUIElementGetPid(hit, &pid) }
+                return (status, pid)
+            }
+            var (status, pid) = hitTest()
+            if status == .success, pid != expectedPID {
+                // Another app's window covers the target. A browser opened from a
+                // background shell does not always come to the front by itself.
+                NSRunningApplication(processIdentifier: expectedPID)?.activate(options: [.activateAllWindows])
+                Thread.sleep(forTimeInterval: 0.5)
+                (status, pid) = hitTest()
+            }
             targetHitPID = pid
             guard status == .success, pid == expectedPID else {
                 failure = "targetMismatch: expected \(expectedPID), got \(pid), AX \(status.rawValue)"

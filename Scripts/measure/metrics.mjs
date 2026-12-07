@@ -32,14 +32,16 @@ export function summarise(before, after) {
   };
 }
 
-// What the app posted, from its trace. A scroll that does not end on phase 4
-// was left open, which makes an app hold its overscroll stretch.
+// What the app posted, from its trace. A scroll ends on phase 4 when the
+// fingers lift without a coast, and on phase 8 (the cancel that follows a
+// coast). Any other last phase is a scroll left open, which makes an app hold
+// its overscroll stretch.
 export async function traceSummary(file) {
   let text; try { text = await readFile(file, 'utf8'); } catch { return null; }
   const records = text.split('\n').filter(Boolean).map(line => JSON.parse(line));
   const scrolls = records.filter(r => r.kind === 'posted' && r.type === 22);
   const lastPhase = scrolls.length ? scrolls.at(-1).phase : null;
-  return { postedScrolls: scrolls.length, lastScrollPhase: lastPhase, scrollLeftOpen: scrolls.length > 0 && lastPhase !== 4,
+  return { postedScrolls: scrolls.length, lastScrollPhase: lastPhase, scrollLeftOpen: scrolls.length > 0 && lastPhase !== 4 && lastPhase !== 8,
            postedOther: records.filter(r => r.kind === 'posted' && r.type !== 22).length };
 }
 

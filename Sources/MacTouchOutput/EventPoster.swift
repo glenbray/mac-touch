@@ -13,7 +13,16 @@ public struct EventPoster {
     private var heldButton: Int?
     private var gestureKind: Int64?
     private var gestureLocation = CGPoint.zero
-    private var scrollActive = false
+    /// A scroll has fingers down, is in the first moments after the lift, coasts
+    /// in the momentum phase, or is not running.
+    private enum Wheel: Equatable { case idle, fingers, lifted(at: Double), coasting }
+    private var wheel = Wheel.idle
+    /// How long a coast stays in the finger phase. An AppKit scroll view ignores
+    /// momentum deltas and coasts by itself from the speed the finger phase ended
+    /// at, so the fast start of a coast goes out in the finger phase. Chromium
+    /// holds its overscroll stretch until the finger phase ends, so it ends soon.
+    static let coastHandover = 0.3
+    private let now: () -> Double
     private var residualX = 0.0, residualY = 0.0
     private let pointerLocation: () -> CGPoint?
     private let send: (CGEvent) -> Void
@@ -22,9 +31,9 @@ public struct EventPoster {
         self.init(displayBounds: displayBounds, pointerLocation: { CGEvent(source: nil)?.location },
                   send: { observer?($0); $0.post(tap: .cghidEventTap) }, trusted: { Self.accessibilityGranted })
     }
-    init(displayBounds: CGRect, pointerLocation: @escaping () -> CGPoint?,
-         send: @escaping (CGEvent) -> Void, trusted: @escaping () -> Bool) {
-        self.displayBounds = displayBounds; self.pointerLocation = pointerLocation; self.send = send; self.trusted = trusted
+    init(displayBounds: CGRect, pointerLocation: @escaping () -> CGPoint?, send: @escaping (CGEvent) -> Void,
+         trusted: @escaping () -> Bool, now: @escaping () -> Double = { ProcessInfo.processInfo.systemUptime }) {
+        self.displayBounds = displayBounds; self.pointerLocation = pointerLocation; self.send = send; self.trusted = trusted; self.now = now
     }
     public static var accessibilityGranted: Bool { AXIsProcessTrusted() }
     public static func requestAccessibility() {
@@ -34,7 +43,6 @@ public struct EventPoster {
     public mutating func post(_ event: GestureEvent) throws {
         guard trusted() else { throw PostingError.accessibilityRequired }
         let cgEvent: CGEvent?
-        let scrollAlreadyActive = scrollActive
         switch event {
         case .gestureLocation(let p):
             gestureLocation = location(p)
@@ -50,21 +58,25 @@ public struct EventPoster {
             let type: CGEventType = button == 1 ? (down ? .rightMouseDown : .rightMouseUp) : (down ? .leftMouseDown : .leftMouseUp)
             cgEvent = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: location(p), mouseButton: mouseButton)
             cgEvent?.setIntegerValueField(.mouseEventClickState, value: Int64(count))
-        case let .scroll(dx, dy), let .momentum(dx, dy):
+        case let .scroll(dx, dy):
+            if wheel != .idle && wheel != .fingers { try endWheel() }
             let delta = scrollDelta(dx: dx, dy: dy)
             guard delta != (0, 0) else { return }
-            if !scrollActive {
-                for phase: Int64 in [128, 1] {
-                    guard let start = Self.scrollEvent(x: 0, y: 0, phase: phase, momentum: 0) else { throw PostingError.cannotCreateEvent }
-                    start.location = gestureLocation; Self.mark(start); send(start)
-                }
+            try postFingers(delta)
+            return
+        case let .momentum(dx, dy):
+            let delta = scrollDelta(dx: dx, dy: dy)
+            guard delta != (0, 0) else { return }
+            switch wheel {
+            case .idle, .fingers: try postFingers(delta); wheel = .lifted(at: now())
+            case .lifted(let at) where now() - at < Self.coastHandover: try postFingers(delta); wheel = .lifted(at: at)
+            case .lifted: try postWheel(phase: 4); try postWheel(delta, momentum: 1); wheel = .coasting
+            case .coasting: try postWheel(delta, momentum: 2)
             }
-            cgEvent = Self.scrollEvent(x: delta.0, y: delta.1, phase: 2, momentum: 0)
-            scrollActive = true
+            return
         case .scrollEnd, .momentumEnd:
-            guard scrollActive else { residualX = 0; residualY = 0; return }
-            cgEvent = Self.scrollEvent(x: 0, y: 0, phase: 4, momentum: 0)
-            scrollActive = false; residualX = 0; residualY = 0
+            try endWheel()
+            return
         case .magnify(let amount):
             try postGesture(kind: 8, value: amount)
             return
@@ -86,19 +98,38 @@ public struct EventPoster {
             return
         }
         guard let cgEvent else { throw PostingError.cannotCreateEvent }
-        switch event {
-        case .scroll, .scrollEnd, .momentum, .momentumEnd:
-            // Posting a wheel event at a stale location moves the system cursor
-            // back there, preventing a mouse from moving during a long glide.
-            cgEvent.location = scrollAlreadyActive ? (pointerLocation() ?? gestureLocation) : gestureLocation
-        default: break
-        }
         Self.mark(cgEvent); send(cgEvent)
         switch event {
         case .buttonDown(_, let button, _): heldButton = button
         case .buttonUp: heldButton = nil
         default: break
         }
+    }
+    private mutating func postFingers(_ delta: (Int32, Int32)) throws {
+        let start = wheel == .idle ? gestureLocation : nil
+        if wheel == .idle { try postWheel(phase: 128, at: start); try postWheel(phase: 1, at: start) }
+        try postWheel(delta, phase: 2, at: start)
+        wheel = .fingers
+    }
+    /// Ends the scroll, then posts may-begin and cancelled, as a trackpad does for
+    /// a touch that scrolls nothing. Without them an AppKit scroll view keeps
+    /// coasting by itself after a touch stops the page.
+    private mutating func endWheel() throws {
+        let was = wheel
+        wheel = .idle; residualX = 0; residualY = 0
+        switch was {
+        case .idle: return
+        case .fingers, .lifted: try postWheel(phase: 4)
+        case .coasting: try postWheel(momentum: 3)
+        }
+        try postWheel(phase: 128); try postWheel(phase: 8)
+    }
+    private func postWheel(_ delta: (Int32, Int32) = (0, 0), phase: Int64 = 0, momentum: Int64 = 0, at start: CGPoint? = nil) throws {
+        guard let event = Self.scrollEvent(x: delta.0, y: delta.1, phase: phase, momentum: momentum) else { throw PostingError.cannotCreateEvent }
+        // Posting a wheel event at a stale location moves the system cursor
+        // back there, preventing a mouse from moving during a long glide.
+        event.location = start ?? pointerLocation() ?? gestureLocation
+        Self.mark(event); send(event)
     }
     private static func mark(_ event: CGEvent) { event.setIntegerValueField(.eventSourceUserData, value: syntheticMarker) }
     private mutating func scrollDelta(dx: Double, dy: Double) -> (Int32, Int32) {

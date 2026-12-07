@@ -60,7 +60,9 @@ final class TouchDiagnostic {
                "type": event.type.rawValue, "x": event.location.x, "y": event.location.y,
                "cursorX": current.x, "cursorY": current.y,
                "phase": event.getIntegerValueField(.scrollWheelEventScrollPhase),
-               "momentumPhase": event.getIntegerValueField(.scrollWheelEventMomentumPhase)])
+               "momentumPhase": event.getIntegerValueField(.scrollWheelEventMomentumPhase),
+               "deltaX": event.getIntegerValueField(.scrollWheelEventPointDeltaAxis2),
+               "deltaY": event.getIntegerValueField(.scrollWheelEventPointDeltaAxis1)])
     }
     func report(id: Int, data: Data, time: Double) {
         write(["kind": "hid-report", "uptime": ProcessInfo.processInfo.systemUptime,

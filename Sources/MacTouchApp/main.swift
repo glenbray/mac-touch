@@ -470,8 +470,7 @@ if !isReplay && instance == nil {
 if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--record-trackpad" {
     let delegate = TrackpadRecorder(path: CommandLine.arguments[2])
     app.delegate = delegate; app.run()
-} else if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--native-scroll-self-test" {
-    let delegate = NativeScrollTestDelegate(path: CommandLine.arguments[2])
+} else if let delegate = NativeScrollTestDelegate(arguments: CommandLine.arguments) {
     app.delegate = delegate; app.run()
 } else if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--seize-hold" {
     let delegate = SeizeHoldDelegate(path: CommandLine.arguments[2])
