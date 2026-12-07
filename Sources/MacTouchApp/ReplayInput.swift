@@ -34,9 +34,8 @@ final class ReplayInput {
         }), let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else { throw HIDDescriptorError.invalid }
         bounds = CGDisplayBounds(id.uint32Value)
         var settings = GestureSettings()
-        settings.displayWidthPoints = bounds.width; settings.displayHeightPoints = bounds.height
         let size = CGDisplayScreenSize(id.uint32Value)
-        if size.width > 0 && size.height > 0 { settings.displayWidthMM = size.width; settings.displayHeightMM = size.height }
+        settings.setDisplay(widthPoints: bounds.width, heightPoints: bounds.height, reportedWidthMM: size.width, reportedHeightMM: size.height)
         let trace = try tracePath.map { try TouchDiagnostic(path: $0) }
         diagnostic = trace
         engine = GestureEngine(settings: settings); poster = EventPoster(displayBounds: bounds, observer: { trace?.posted($0) })

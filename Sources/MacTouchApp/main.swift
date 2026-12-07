@@ -238,10 +238,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.profile = profile
             var settings = profile.gestures
             let millimeters = CGDisplayScreenSize(number), bounds = CGDisplayBounds(number)
-            if millimeters.width > 0 && millimeters.height > 0 {
-                settings.displayWidthMM = millimeters.width; settings.displayHeightMM = millimeters.height
-            }
-            settings.displayWidthPoints = bounds.width; settings.displayHeightPoints = bounds.height
+            settings.setDisplay(widthPoints: bounds.width, heightPoints: bounds.height, reportedWidthMM: millimeters.width, reportedHeightMM: millimeters.height)
             settings.doubleTapInterval = max(NSEvent.doubleClickInterval, 0.4)
             engine = GestureEngine(settings: settings)
             let trace = diagnostic
