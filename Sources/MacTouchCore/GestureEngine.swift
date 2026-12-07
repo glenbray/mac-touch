@@ -187,8 +187,9 @@ public struct GestureEngine {
             }
             switch mode {
             case .single where pendingMove != nil:
-                let end = pendingMove!
-                events = [.move(start), .buttonDown(start, button: 0, clickCount: 1), .move(end), .buttonUp(end, button: 0, clickCount: 1)]
+                // Too quick to be a drag. It is usually a two-finger flick
+                // with one finger unreported, and a press and release here
+                // would click or select whatever lies under it.
                 lastTap = nil; pendingMove = nil
             case .single where frame.time - startTime >= settings.longPressDuration:
                 events = [.move(last), .buttonDown(last, button: 1, clickCount: 1), .buttonUp(last, button: 1, clickCount: 1)]

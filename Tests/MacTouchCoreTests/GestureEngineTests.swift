@@ -20,12 +20,12 @@ final class GestureEngineTests: XCTestCase {
         _ = engine.advance(frame(0.2, nearby))
         XCTAssertEqual(engine.advance(frame(0.3)), [.move(a), .buttonDown(a, button: 0, clickCount: 2), .buttonUp(a, button: 0, clickCount: 2)])
     }
-    func testMoveBeforeGraceStartsAndReleasesDragOnLift() {
+    func testFlickLiftedBeforeGraceDoesNotPressTheButton() {
         var engine = GestureEngine()
         let b = Point(x: 0.5, y: 0.3)
         _ = engine.advance(frame(0, a))
         XCTAssertEqual(engine.advance(frame(0.1, b)), [])
-        XCTAssertEqual(engine.advance(frame(0.15)), [.move(a), .buttonDown(a, button: 0, clickCount: 1), .move(b), .buttonUp(b, button: 0, clickCount: 1)])
+        XCTAssertEqual(engine.advance(frame(0.15)), [])
     }
     func testDragAndCancellationAlwaysReleaseButton() {
         var engine = GestureEngine()

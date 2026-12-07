@@ -50,4 +50,7 @@ final class RealCaptureTests: XCTestCase {
         XCTAssertTrue(scrolled(touches[0]))
         XCTAssertEqual(touches.map(pressed), [[], [], [], []])
     }
+    func testQuickOneContactFlicksDoNotPressTheButton() throws {
+        XCTAssertEqual(try replay("one-contact-flicks").map(pressed), [[], [], [], []])
+    }
 }
