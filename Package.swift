@@ -23,6 +23,6 @@ let package = Package(
         .executableTarget(name: "MacTouchApp", dependencies: ["MacTouchCore", "MacTouchInput", "MacTouchOutput"]),
         .testTarget(name: "MacTouchCoreTests", dependencies: ["MacTouchCore"], resources: [.process("Fixtures")]),
         .testTarget(name: "MacTouchInputTests", dependencies: ["MacTouchInput", "MacTouchCore"]),
-        .testTarget(name: "MacTouchOutputTests", dependencies: ["MacTouchOutput"])
+        .testTarget(name: "MacTouchOutputTests", dependencies: ["MacTouchOutput", "MacTouchCore"])
     ]
 )

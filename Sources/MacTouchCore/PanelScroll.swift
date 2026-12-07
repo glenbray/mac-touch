@@ -19,6 +19,7 @@ struct PanelScroll {
     private var pairStart = 0.0
     private var lastBoth = 0.0
     private var lastActivity = 0.0
+    private var emptySince: Double?
     private var lastScroll = -Double.infinity
     private var pinchConfirmations = 0
     private var liftPinchConfirmations = 0
@@ -55,11 +56,13 @@ struct PanelScroll {
         var events: [GestureEvent] = []
         if coast != nil && !frame.contacts.isEmpty && touchDuringCoast == nil {
             touchDuringCoast = frame.time; coastTouchWasPair = false; catchHeld = true
+            coast = nil
+            if outputStarted { outputStarted = false; events.append(.momentumEnd) }
         }
         if !tracking && frame.contacts.count == 2 {
             tracking = true; finalizing = false; pairStart = frame.time; lastActivity = frame.time
             lastBoth = frame.time
-            startOnCoast = coast != nil; coastTouchWasPair = startOnCoast
+            startOnCoast = touchDuringCoast != nil; coastTouchWasPair = startOnCoast
             decision = .undecided; fingers = [:]; pinchConfirmations = 0; liftPinchConfirmations = 0; coastVelocityFloor = nil
             uncommitted = Point(x: 0, y: 0); represented = Point(x: 0, y: 0)
             let a = frame.contacts[0].position, b = frame.contacts[1].position
@@ -68,6 +71,7 @@ struct PanelScroll {
             events.append(.gestureLocation(anchor))
         }
         if tracking {
+            if !frame.contacts.isEmpty { emptySince = nil }
             if frame.contacts.count == 2 { lastBoth = frame.time }
             var deltas: [Point] = []
             for contact in frame.contacts {
@@ -153,7 +157,7 @@ struct PanelScroll {
                 }
             }
             if frame.contacts.isEmpty {
-                lastActivity = frame.time
+                if emptySince == nil { emptySince = frame.time; lastActivity = frame.time }
                 // Lift-only movement can be the first evidence of a flick.
                 if decision == .scroll { finalizing = true }
             }
@@ -205,6 +209,15 @@ struct PanelScroll {
                 let gain = 1 + min(3, max(0, (speed - settings.momentumStartSpeed) / 350))
                 var launch = scale(velocity, gain)
                 if let floor = coastVelocityFloor, dot(floor, launch) > 0 && distance(floor) > distance(launch) { launch = floor }
+                // A very short, quick movement can have a high instantaneous
+                // velocity without intending a screen-length fling. Limit the
+                // integrated coast by the observed finger travel, allowing a
+                // larger multiple for a long flick than for a short nudge.
+                let travel = hypot(represented.x * settings.displayWidthPoints, represented.y * settings.displayHeightPoints)
+                let maximumRatio = min(8, 2 + distance(represented) / 10)
+                let maximumSpeed = travel * maximumRatio * max(settings.momentumDecay, 0.001)
+                let launchSpeed = hypot(launch.x * settings.displayWidthPoints, launch.y * settings.displayHeightPoints)
+                if launchSpeed > maximumSpeed { launch = scale(launch, maximumSpeed / launchSpeed) }
                 coastVelocityFloor = nil
                 coast = MomentumScroll(velocityX: launch.x, velocityY: launch.y, time: time,
                                        decayPerSecond: settings.momentumDecay, minimumSpeed: settings.momentumMinimumSpeed,

@@ -1,0 +1,85 @@
+import XCTest
+@testable import MacTouchCore
+
+final class PanelLifecycleTests: XCTestCase {
+    func testRepeatedEmptyReportsClosePinchOnce() {
+        var panel = PanelScroll(settings: GestureSettings()), events: [GestureEvent] = []
+        for step in 0...12 {
+            let delta = Double(step) * 0.005
+            let contacts = [Contact(id: 0, position: Point(x: 0.4 - delta, y: 0.5)), Contact(id: 1, position: Point(x: 0.5 + delta, y: 0.5))]
+            events += panel.advance(TouchFrame(time: Double(step) * 0.01, contacts: contacts, lifts: []))
+        }
+        for step in 0...50 {
+            let time = 0.13 + Double(step) * 0.01
+            events += panel.advance(TouchFrame(time: time, contacts: [], lifts: []))
+            events += panel.advance(TouchFrame(time: time + 0.001, contacts: [], isTimer: true))
+        }
+        XCTAssertTrue(events.contains { if case .magnify = $0 { return true }; return false })
+        XCTAssertEqual(events.filter { $0 == .gestureEnd }.count, 1)
+        XCTAssertFalse(panel.tracking)
+    }
+    func testTouchStopsAnActiveCoastImmediately() {
+        var panel = PanelScroll(settings: GestureSettings()), events: [GestureEvent] = []
+        for step in 0...20 {
+            let time = Double(step) / 100
+            let y = 0.7 - Double(step) * 0.01
+            let contacts = [Contact(id: 0, position: Point(x: 0.4, y: y)), Contact(id: 1, position: Point(x: 0.5, y: y))]
+            events += panel.advance(TouchFrame(time: time, contacts: contacts, lifts: []))
+            events += panel.advance(TouchFrame(time: time + 0.0001, contacts: contacts, isTimer: true))
+        }
+        events += panel.advance(TouchFrame(time: 0.21, contacts: [], lifts: []))
+        for step in 22...50 { events += panel.advance(TouchFrame(time: Double(step) / 100, contacts: [], isTimer: true)) }
+        XCTAssertTrue(events.contains { if case .momentum = $0 { return true }; return false })
+        let touch = [Contact(id: 0, position: Point(x: 0.4, y: 0.5))]
+        let stopped = panel.advance(TouchFrame(time: 0.51, contacts: touch, lifts: []))
+        XCTAssertEqual(stopped, [.momentumEnd])
+        let later = panel.advance(TouchFrame(time: 0.53, contacts: touch, isTimer: true))
+        XCTAssertFalse(later.contains { if case .momentum = $0 { return true }; return false })
+    }
+    func testShortQuickNudgeHasLimitedCoastInBothDirections() {
+        func run(distance: Double, duration: Double) -> (Double, Double) {
+            var panel = PanelScroll(settings: GestureSettings()), events: [GestureEvent] = []
+            let steps = 20
+            for step in 0...steps {
+                let time = duration * Double(step) / Double(steps)
+                let y = 0.6 + distance * Double(step) / Double(steps)
+                let contacts = [Contact(id: 0, position: Point(x: 0.4, y: y)), Contact(id: 1, position: Point(x: 0.5, y: y))]
+                events += panel.advance(TouchFrame(time: time, contacts: contacts, lifts: []))
+                events += panel.advance(TouchFrame(time: time + 0.0001, contacts: contacts, isTimer: true))
+            }
+            events += panel.advance(TouchFrame(time: duration + 0.001, contacts: [], lifts: []))
+            for step in 1...600 {
+                events += panel.advance(TouchFrame(time: duration + 0.001 + Double(step) / 60, contacts: [], isTimer: true))
+            }
+            let direct = events.reduce(0.0) { sum, e in if case let .scroll(_, y) = e { return sum + abs(y) }; return sum }
+            let coast = events.reduce(0.0) { sum, e in if case let .momentum(_, y) = e { return sum + abs(y) }; return sum }
+            return (direct, coast)
+        }
+        for direction in [-1.0, 1.0] {
+            let nudge = run(distance: direction * 0.02, duration: 0.08)
+            let flick = run(distance: direction * 0.2, duration: 0.2)
+            XCTAssertGreaterThan(nudge.0, 0)
+            XCTAssertLessThan(nudge.1, nudge.0 * 3)
+            XCTAssertGreaterThan(flick.1 / flick.0, 3.6)
+        }
+    }
+    func testRepeatedEmptyReportsDoNotKeepReleasedScrollOpen() {
+        var panel = PanelScroll(settings: GestureSettings())
+        var events: [GestureEvent] = []
+        for step in 0...20 {
+            let time = Double(step) * 0.05
+            let y = 0.7 - Double(step) * 0.002
+            let contacts = [Contact(id: 0, position: Point(x: 0.4, y: y)), Contact(id: 1, position: Point(x: 0.5, y: y))]
+            events += panel.advance(TouchFrame(time: time, contacts: contacts, lifts: []))
+            events += panel.advance(TouchFrame(time: time + 0.001, contacts: contacts, isTimer: true))
+        }
+        for step in 0...100 {
+            let time = 1.01 + Double(step) * 0.01
+            events += panel.advance(TouchFrame(time: time, contacts: [], lifts: []))
+            events += panel.advance(TouchFrame(time: time + 0.001, contacts: [], isTimer: true))
+        }
+        XCTAssertTrue(events.contains { if case .scroll = $0 { return true }; return false })
+        XCTAssertTrue(events.contains { if case .scrollEnd = $0 { return true }; if case .momentumEnd = $0 { return true }; return false })
+        XCTAssertFalse(panel.tracking)
+    }
+}
