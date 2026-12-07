@@ -7,7 +7,7 @@ final class RealCaptureTests: XCTestCase {
     private struct Report: Decodable { let time: Double; let reportID: Int; let bytes: String }
     /// Replays a capture through one engine as the app does, and returns the events of each touch.
     private func replay(_ name: String) throws -> [[GestureEvent]] {
-        let url = try XCTUnwrap(Bundle.module.url(forResource: "capture-\(name)", withExtension: "json"))
+        let url = try XCTUnwrap(Bundle.module.url(forResource: name, withExtension: "json"))
         let reports = try JSONDecoder().decode([Report].self, from: Data(contentsOf: url))
         let descriptorURL = try XCTUnwrap(Bundle.module.url(forResource: "sis-descriptor", withExtension: "bin"))
         let descriptor = try HIDTouchDescriptor(data: Data(contentsOf: descriptorURL))
@@ -39,18 +39,53 @@ final class RealCaptureTests: XCTestCase {
     private func scrolled(_ events: [GestureEvent]) -> Bool {
         events.contains { if case .scroll = $0 { return true }; return false }
     }
+    private func zoom(_ events: [GestureEvent]) -> Double {
+        events.reduce(1) { if case let .magnify(amount) = $1 { return $0 * (1 + amount) }; return $0 }
+    }
+    private func netScroll(_ events: [GestureEvent]) -> Double {
+        let sum = events.reduce((x: 0.0, y: 0.0)) { if case let .scroll(dx, dy) = $1 { return ($0.x + dx, $0.y + dy) }; return $0 }
+        return hypot(sum.x, sum.y)
+    }
     func testRealTwoFingerTapsRightClick() throws {
-        let touches = try replay("two-finger-taps")
+        let touches = try replay("capture-two-finger-taps")
         // The second finger of the last tap slid 6 mm while it was down.
         XCTAssertEqual(touches.map(pressed), [[1], [1], [1], [1], []])
         XCTAssertFalse(touches.contains(where: scrolled))
     }
     func testFrozenPairSoonAfterScrollIsNotARightClick() throws {
-        let touches = try replay("frozen-pair-after-scroll")
+        let touches = try replay("capture-frozen-pair-after-scroll")
         XCTAssertTrue(scrolled(touches[0]))
         XCTAssertEqual(touches.map(pressed), [[], [], [], []])
     }
     func testQuickOneContactFlicksDoNotPressTheButton() throws {
-        XCTAssertEqual(try replay("one-contact-flicks").map(pressed), [[], [], [], []])
+        XCTAssertEqual(try replay("capture-one-contact-flicks").map(pressed), [[], [], [], []])
+    }
+    func testSqueezesWithOneFingerReportedLateZoomWithoutScrolling() throws {
+        // The panel held one finger at its landing place for about 0.15 s while both moved.
+        let touches = try replay("capture-squeezes")
+        XCTAssertEqual(touches.count, 2)
+        for events in touches {
+            XCTAssertFalse(scrolled(events))
+            XCTAssertLessThan(zoom(events), 0.2)
+        }
+    }
+    func testSqueezeOntoAFingerThatNeverMovesZooms() throws {
+        let touches = try replay("capture-still-thumb-squeeze")
+        XCTAssertFalse(scrolled(touches[0]))
+        XCTAssertLessThan(zoom(touches[0]), 0.5)
+    }
+    func testFingerLandingAgainMidScrollDoesNotZoom() throws {
+        // A finger lifted and landed again under its old contact id, 74 mm from where the id was last seen.
+        let touches = try replay("capture-relanded-contact")
+        XCTAssertTrue(scrolled(touches[0]))
+        XCTAssertEqual(touches.map(zoom), [1])
+    }
+    func testSpreadThatScrolledFirstPutsThePageBack() throws {
+        let touches = try replay("guided-pinch-out")
+        // In the second spread one finger never moved, and close fingers like that still read as a scroll.
+        for index in [0, 2, 3, 4] {
+            XCTAssertGreaterThan(zoom(touches[index]), 2)
+            XCTAssertEqual(netScroll(touches[index]), 0, accuracy: 0.0001)
+        }
     }
 }

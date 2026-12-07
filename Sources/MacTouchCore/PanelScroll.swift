@@ -23,6 +23,9 @@ struct PanelScroll {
     private var emptySince: Double?
     private var lastScroll = -Double.infinity
     private var pinchConfirmations = 0
+    private var firstMove: Double?
+    private var movedTogether = false
+    private var sentInPair = Point(x: 0, y: 0)
     private var liftPinchConfirmations = 0
     private var previousDistance = 0.0
     private var unsent = Point(x: 0, y: 0)
@@ -68,6 +71,7 @@ struct PanelScroll {
             lastBoth = frame.time
             startOnCoast = touchDuringCoast != nil; coastTouchWasPair = startOnCoast
             decision = .undecided; fingers = [:]; pinchConfirmations = 0; liftPinchConfirmations = 0; coastVelocityFloor = nil
+            firstMove = nil; movedTogether = false; sentInPair = Point(x: 0, y: 0)
             uncommitted = Point(x: 0, y: 0); represented = Point(x: 0, y: 0)
             let a = frame.contacts[0].position, b = frame.contacts[1].position
             anchor = scale(add(a, b), 0.5); previousDistance = distance(minus(a, b))
@@ -104,6 +108,7 @@ struct PanelScroll {
                     represented = furthest
                 }
                 lastActivity = frame.time
+                if firstMove == nil { firstMove = frame.time }
             }
             let values = Array(fingers.values)
             if values.count == 2 {
@@ -128,16 +133,29 @@ struct PanelScroll {
                 let liftEvidence = da >= 1 && db >= 1 && small >= big * 0.05 && dot(a, b) < -0.85 * da * db && abs(distanceNow - previousDistance) >= 6
                 liftPinchConfirmations = liftEvidence ? liftPinchConfirmations + 1 : 0
                 let liftedPairPinch = frame.contacts.count == 1 && liftPinchConfirmations >= 2
-                if decision != .pinch && (pinchConfirmations >= 2 || liftedPairPinch) {
+                // Fingers that have travelled together are scrolling. The panel
+                // re-uses a contact id for a finger that lands again, and that
+                // jump back to a new place can pass for an opposing finger.
+                if small >= 3 && dot(a, b) > 0.5 * da * db { movedTogether = true }
+                if decision != .pinch && !movedTogether && (pinchConfirmations >= 2 || liftedPairPinch) {
                     // A delayed contact may look like translation until the
                     // opposing contact catches up. Require the same strong,
                     // repeated evidence even after scrolling has begun.
-                    if outputStarted { events.append(.scrollEnd); outputStarted = false }
+                    // The scroll sent so far was a wrong guess, so take it back.
+                    if outputStarted { events += [.scroll(dx: -sentInPair.x, dy: -sentInPair.y), .scrollEnd]; outputStarted = false }
                     decision = .pinch; uncommitted = Point(x: 0, y: 0)
                     unsent = Point(x: 0, y: 0); coast = nil; finalizing = false
                 }
                 if decision == .undecided {
-                    if transverseScroll || (big >= 10 && (small < big * 0.35 || sameDirection)) || (small >= 1.5 && sameDirection) { decision = .scroll }
+                    // Fingers that start this far apart are squeezing far more often
+                    // than scrolling, and the panel can report one of them frozen for
+                    // up to 0.3 s. Until then, or until a finger leaves, a partner that
+                    // has not moved is no evidence of a scroll. After that it is a
+                    // thumb held still while the other finger closes on it.
+                    let closing = previousDistance >= 45 && distanceNow < previousDistance
+                    let waited = frame.contacts.count < 2 || frame.time - (firstMove ?? frame.time) >= 0.3
+                    if closing && waited && small < 1 && previousDistance - distanceNow >= 6 { decision = .pinch; uncommitted = Point(x: 0, y: 0) }
+                    else if (!(closing && !waited) && (transverseScroll || (big >= 10 && small < big * 0.35))) || (big >= 10 && sameDirection) || (small >= 1.5 && sameDirection) { decision = .scroll }
                 }
                 if decision == .pinch {
                     let last = previousDistance
@@ -209,6 +227,7 @@ struct PanelScroll {
             let part = amount >= distanceLeft ? unsent : scale(unsent, amount / distanceLeft)
             unsent = amount >= distanceLeft ? Point(x: 0, y: 0) : minus(unsent, part)
             events.append(.scroll(dx: part.x, dy: part.y)); outputStarted = true; lastScroll = time
+            if tracking && decision == .scroll { sentInPair = add(sentInPair, part) }
         } else if finalizing && !tracking {
             finalizing = false
             let speed = hypot(velocity.x * settings.displayWidthPoints, velocity.y * settings.displayHeightPoints)
