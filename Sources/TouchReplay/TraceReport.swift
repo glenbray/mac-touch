@@ -18,6 +18,7 @@ struct GestureSummary: Encodable {
     var zoom = 1.0
     var zoomEvents = 0
     var zoomDelay: Double?
+    var scrollDelay: Double?
     var buttons: [String] = []
     var swipes = 0
     /// The scroll was never ended and nothing was left to end it.
@@ -60,6 +61,7 @@ func summarise(traceAt url: URL, descriptor: HIDTouchDescriptor, settings: Gestu
             switch event {
             case let .scroll(dx, dy):
                 summary.scrollPx[0] += dx * width; summary.scrollPx[1] += dy * height; open = true
+                if summary.scrollDelay == nil { summary.scrollDelay = time - summary.start }
                 if summary.zoomEvents == 0 { summary.scrollBeforeZoomPx += hypot(dx * width, dy * height) }
             case let .momentum(dx, dy): summary.coastPx[0] += dx * width; summary.coastPx[1] += dy * height; open = true
             case .scrollEnd, .momentumEnd: open = false
@@ -136,7 +138,7 @@ func traceReport(_ arguments: [String]) -> Int32 {
             rounded.travelMM = summary.travelMM.map { round($0, 10) }; rounded.fingerPx = summary.fingerPx.map { round($0, 1) }
             rounded.scrollPx = summary.scrollPx.map { round($0, 1) }; rounded.coastPx = summary.coastPx.map { round($0, 1) }
             rounded.scrollBeforeZoomPx = round(summary.scrollBeforeZoomPx, 1); rounded.zoom = round(summary.zoom, 1000)
-            rounded.zoomDelay = summary.zoomDelay.map { round($0, 1000) }
+            rounded.zoomDelay = summary.zoomDelay.map { round($0, 1000) }; rounded.scrollDelay = summary.scrollDelay.map { round($0, 1000) }
             print(String(decoding: try encoder.encode(rounded), as: UTF8.self))
         }
         return 0
