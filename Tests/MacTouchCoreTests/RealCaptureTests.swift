@@ -80,6 +80,15 @@ final class RealCaptureTests: XCTestCase {
             XCTAssertLessThan(zoom(events), 0.2)
         }
     }
+    func testRecordedSqueezesZoomOutWithoutScrolling() throws {
+        // During the last one a third contact rested on the panel and never moved.
+        let touches = try replay("guided-pinch-in")
+        XCTAssertEqual(touches.count, 4)
+        for events in touches {
+            XCTAssertFalse(scrolled(events))
+            XCTAssertLessThan(zoom(events), 0.85)
+        }
+    }
     func testSqueezeOntoAFingerThatNeverMovesZooms() throws {
         let touches = try replay("capture-still-thumb-squeeze")
         XCTAssertFalse(scrolled(touches[0]))
