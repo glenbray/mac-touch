@@ -21,7 +21,8 @@ final class ReplayInput {
     private var failure: String?
     private var originalCursor: CGPoint?
     private var targetHitPID: Int32?
-    init(path: String) throws {
+    private var diagnostic: TouchDiagnostic?
+    init(path: String, tracePath: String? = nil) throws {
         resultURL = URL(fileURLWithPath: path + ".result.json")
         file = try JSONDecoder().decode(File.self, from: Data(contentsOf: URL(fileURLWithPath: path)))
         guard let data = Data(base64Encoded: file.descriptor), !file.reports.isEmpty else { throw HIDDescriptorError.invalid }
@@ -36,7 +37,9 @@ final class ReplayInput {
         settings.displayWidthPoints = bounds.width; settings.displayHeightPoints = bounds.height
         let size = CGDisplayScreenSize(id.uint32Value)
         if size.width > 0 && size.height > 0 { settings.displayWidthMM = size.width; settings.displayHeightMM = size.height }
-        engine = GestureEngine(settings: settings); poster = EventPoster(displayBounds: bounds)
+        let trace = try tracePath.map { try TouchDiagnostic(path: $0) }
+        diagnostic = trace
+        engine = GestureEngine(settings: settings); poster = EventPoster(displayBounds: bounds, observer: { trace?.posted($0) })
         ticker = try DisplayTicker(displayID: id.uint32Value) { [weak self] in self?.tick() }
     }
     func start() {

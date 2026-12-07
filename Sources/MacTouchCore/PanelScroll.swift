@@ -19,8 +19,10 @@ struct PanelScroll {
     private var pairStart = 0.0
     private var lastBoth = 0.0
     private var lastActivity = 0.0
+    private var emptySince: Double?
     private var lastScroll = -Double.infinity
     private var pinchConfirmations = 0
+    private var liftPinchConfirmations = 0
     private var previousDistance = 0.0
     private var unsent = Point(x: 0, y: 0)
     private var uncommitted = Point(x: 0, y: 0)
@@ -39,6 +41,7 @@ struct PanelScroll {
     private var settings: GestureSettings
     init(settings: GestureSettings) { self.settings = settings }
     var engaged: Bool { tracking || coast != nil || finalizing || touchDuringCoast != nil || catchHeld }
+    var trackedFingerIDs: Set<Int> { Set(fingers.keys) }
     var diagnosticState: String { "tracking=\(tracking) decision=\(decision) coast=\(coast != nil) catch=\(catchHeld) finalizing=\(finalizing)" }
     func inQuietPeriod(at time: Double) -> Bool { time - lastScroll < 0.5 }
     var hasMomentum: Bool { tracking || coast != nil || finalizing || unsent.x != 0 || unsent.y != 0 }
@@ -53,12 +56,14 @@ struct PanelScroll {
         var events: [GestureEvent] = []
         if coast != nil && !frame.contacts.isEmpty && touchDuringCoast == nil {
             touchDuringCoast = frame.time; coastTouchWasPair = false; catchHeld = true
+            coast = nil
+            if outputStarted { outputStarted = false; events.append(.momentumEnd) }
         }
         if !tracking && frame.contacts.count == 2 {
             tracking = true; finalizing = false; pairStart = frame.time; lastActivity = frame.time
             lastBoth = frame.time
-            startOnCoast = coast != nil; coastTouchWasPair = startOnCoast
-            decision = .undecided; fingers = [:]; pinchConfirmations = 0; coastVelocityFloor = nil
+            startOnCoast = touchDuringCoast != nil; coastTouchWasPair = startOnCoast
+            decision = .undecided; fingers = [:]; pinchConfirmations = 0; liftPinchConfirmations = 0; coastVelocityFloor = nil
             uncommitted = Point(x: 0, y: 0); represented = Point(x: 0, y: 0)
             let a = frame.contacts[0].position, b = frame.contacts[1].position
             anchor = scale(add(a, b), 0.5); previousDistance = distance(minus(a, b))
@@ -66,6 +71,7 @@ struct PanelScroll {
             events.append(.gestureLocation(anchor))
         }
         if tracking {
+            if !frame.contacts.isEmpty { emptySince = nil }
             if frame.contacts.count == 2 { lastBoth = frame.time }
             var deltas: [Point] = []
             for contact in frame.contacts {
@@ -110,9 +116,15 @@ struct PanelScroll {
                 let transverse = sqrt(max(0, distance(moving) * distance(moving) - along * along))
                 let transverseScroll = transverse >= 0.05 && transverse > along * 2
                 let distanceNow = distance(minus(values[0].current, values[1].current))
-                let pinch = da >= 1.5 && db >= 1.5 && dot(a, b) < 0 && small >= big * 0.15 && abs(distanceNow - previousDistance) >= 6
+                let pinch = da >= 1.0 && db >= 1.0 && dot(a, b) < 0 && small >= big * 0.08 && abs(distanceNow - previousDistance) >= 6
                 pinchConfirmations = pinch ? pinchConfirmations + 1 : 0
-                if decision != .pinch && pinchConfirmations >= 3 {
+                // The panel can reveal the weaker finger in just two reports,
+                // immediately before its partner lifts. Require nearly opposite
+                // opposition and repeated evidence before accepting that case.
+                let liftEvidence = da >= 1 && db >= 1 && small >= big * 0.05 && dot(a, b) < -0.85 * da * db && abs(distanceNow - previousDistance) >= 6
+                liftPinchConfirmations = liftEvidence ? liftPinchConfirmations + 1 : 0
+                let liftedPairPinch = frame.contacts.count == 1 && liftPinchConfirmations >= 2
+                if decision != .pinch && (pinchConfirmations >= 2 || liftedPairPinch) {
                     // A delayed contact may look like translation until the
                     // opposing contact catches up. Require the same strong,
                     // repeated evidence even after scrolling has begun.
@@ -145,7 +157,7 @@ struct PanelScroll {
                 }
             }
             if frame.contacts.isEmpty {
-                lastActivity = frame.time
+                if emptySince == nil { emptySince = frame.time; lastActivity = frame.time }
                 // Lift-only movement can be the first evidence of a flick.
                 if decision == .scroll { finalizing = true }
             }
@@ -197,6 +209,15 @@ struct PanelScroll {
                 let gain = 1 + min(3, max(0, (speed - settings.momentumStartSpeed) / 350))
                 var launch = scale(velocity, gain)
                 if let floor = coastVelocityFloor, dot(floor, launch) > 0 && distance(floor) > distance(launch) { launch = floor }
+                // A very short, quick movement can have a high instantaneous
+                // velocity without intending a screen-length fling. Limit the
+                // integrated coast by the observed finger travel, allowing a
+                // larger multiple for a long flick than for a short nudge.
+                let travel = hypot(represented.x * settings.displayWidthPoints, represented.y * settings.displayHeightPoints)
+                let maximumRatio = min(8, 2 + distance(represented) / 10)
+                let maximumSpeed = travel * maximumRatio * max(settings.momentumDecay, 0.001)
+                let launchSpeed = hypot(launch.x * settings.displayWidthPoints, launch.y * settings.displayHeightPoints)
+                if launchSpeed > maximumSpeed { launch = scale(launch, maximumSpeed / launchSpeed) }
                 coastVelocityFloor = nil
                 coast = MomentumScroll(velocityX: launch.x, velocityY: launch.y, time: time,
                                        decayPerSecond: settings.momentumDecay, minimumSpeed: settings.momentumMinimumSpeed,

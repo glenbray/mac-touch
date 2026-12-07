@@ -26,7 +26,7 @@ struct Metrics {
 let arguments = CommandLine.arguments
 let split = arguments.firstIndex(of: "--split").flatMap { $0 + 1 < arguments.count ? arguments[$0 + 1] : nil } ?? "dev"
 let baseline = arguments.contains("--baseline")
-let seedBase: UInt64 = split == "train" ? 101 : (split == "test" ? 501 : 201)
+let seedBase: UInt64 = split == "train" ? 101 : (split == "test" ? 601 : 201)
 let scenarios = [
     Segment(name: "slow", fingers: 2, duration: 0.7, displacement: -0.20, kind: "scroll"),
     Segment(name: "medium", fingers: 2, duration: 0.32, displacement: -0.20, kind: "scroll"),
@@ -186,7 +186,12 @@ if let index = arguments.firstIndex(of: "--real"), index + 1 < arguments.count {
         let direct = events.compactMap { _, e -> Double? in if case let .scroll(_, y) = e { return y }; return nil }
         let coast = events.compactMap { _, e -> Double? in if case let .momentum(_, y) = e { return y }; return nil }
         let expected = nets.values.max(by: { abs($0.y) < abs($1.y) })?.y ?? 0
-        summary.append(["session":index,"start":first.time,"bestFingerY":expected,"scrollY":direct.reduce(0,+),"maxStepY":direct.map(abs).max() ?? 0,"coastY":coast.reduce(0,+),"buttonCount":events.filter { if case .buttonDown = $0.1 { return true }; return false }.count,"pinchCount":events.filter { if case .magnify = $0.1 { return true }; return false }.count])
+        let zoomTime = events.first { if case .magnify = $0.1 { return true }; return false }?.0
+        let preZoom = events.filter { zoomTime == nil || $0.0 < zoomTime! }.reduce(0.0) { total, item in
+            if case let .scroll(x, y) = item.1 { return total + hypot(x, y) }
+            return total
+        }
+        summary.append(["session":index,"start":first.time,"bestFingerY":expected,"scrollY":direct.reduce(0,+),"maxStepY":direct.map(abs).max() ?? 0,"coastY":coast.reduce(0,+),"buttonCount":events.filter { if case .buttonDown = $0.1 { return true }; return false }.count,"pinchCount":events.filter { if case .magnify = $0.1 { return true }; return false }.count,"zoomLatency":zoomTime.map { $0 - first.time } ?? -1,"preZoomTravel":preZoom])
     }
     print(String(decoding: try JSONSerialization.data(withJSONObject: summary, options: [.prettyPrinted, .sortedKeys]), as: UTF8.self)); exit(0)
 }
@@ -225,8 +230,9 @@ for seed in seedBase..<(seedBase + 20) {
         let magnify = emitted.contains { if case .magnify = $0.1 { return true }; return false }
         var ok = true
         if scenario.name == "unobservable" {
-            // A completely frozen pair can be a swipe; suppress the click.
-            if buttons.isEmpty && direct.isEmpty && !magnify { metrics.acceptedInvisibleAtRest += 1 }
+            // At rest a completely frozen pair is deliberately treated as a
+            // right-click, even though it can also be an unobserved swipe.
+            if buttons == [1] && direct.isEmpty && !magnify { metrics.acceptedInvisibleAtRest += 1 }
             else { ok = false; metrics.missing += 1 }
         } else if scenario.name == "pinch-one" {
             // The same observations can be a swipe with one frozen contact.
@@ -273,7 +279,7 @@ for seed in seedBase..<(seedBase + 20) {
             // movement must still produce a magnification gesture.
             if !magnify { ok = false; metrics.missing += 1 }
         }
-        else if scenario.kind == "two-tap" { if !buttons.isEmpty { ok = false; metrics.badInput += 1 } }
+        else if scenario.kind == "two-tap" { if buttons != [1] { ok = false; metrics.missing += 1 } }
         else if scenario.kind == "tap" { if buttons != [0] { ok = false; metrics.missing += 1 } }
         else if scenario.kind == "drag" { if buttons != [0] || !moves { ok = false; metrics.missing += 1 } }
         else if scenario.kind == "long" { if buttons != [1] { ok = false; metrics.missing += 1 } }
@@ -285,7 +291,7 @@ for seed in seedBase..<(seedBase + 20) {
         metrics.cases += 1; if ok { metrics.passed += 1 }
         if !ok { metrics.failures[scenario.name, default: 0] += 1 }
     }
-    // A frozen touch during glide must not click or interrupt the glide.
+    // A fresh touch catches a glide without producing a click or zoom.
     do {
         let flick = scenarios.first { $0.name == "flick" }!
         let invisible = scenarios.first { $0.name == "unobservable" }!
@@ -302,12 +308,13 @@ for seed in seedBase..<(seedBase + 20) {
             guard t >= 0.4 else { return false }
             if case .buttonDown = e { return true }; if case .move = e { return true }; if case .magnify = e { return true }; return false
         }
+        let coastEnded = emitted.contains { t, e in (0.4...0.58).contains(t) && e == .momentumEnd }
         let coastContinued = emitted.contains { t, e in
             guard (0.41...0.58).contains(t) else { return false }
             if case .momentum = e { return true }; return false
         }
         metrics.cases += 1
-        if !bad && coastContinued { metrics.passed += 1 }
+        if !bad && coastEnded && !coastContinued { metrics.passed += 1 }
         else { metrics.failures["frozen-on-glide", default: 0] += 1; metrics.missing += 1; if bad { metrics.badInput += 1 } }
     }
     for (name, firstDistance) in [("repeated", -0.20), ("fast-on-slow", -0.065)] {
@@ -326,7 +333,7 @@ for seed in seedBase..<(seedBase + 20) {
             guard (0.55...0.80).contains(t) else { return nil }
             if case .scroll = e { return t }; if case .momentum = e { return t }; return nil
         }
-        let gaps = emitted.contains { t, e in (0.55...0.80).contains(t) && (e == .scrollEnd || e == .momentumEnd) } || zip(windowEvents, windowEvents.dropFirst()).contains { $1 - $0 > 2.01 / 60 }
+        let stopped = emitted.contains { t, e in (0.55...0.80).contains(t) && (e == .scrollEnd || e == .momentumEnd) }
         let bad = emitted.contains { _, e in if case .buttonDown = e { return true }; if case .move = e { return true }; if case .magnify = e { return true }; return false }
         let before = emitted.compactMap { t, e -> Double? in
             guard (0.40..<0.55).contains(t) else { return nil }
@@ -341,10 +348,10 @@ for seed in seedBase..<(seedBase + 20) {
             return nil
         }.max() ?? 0
         let faster = name == "repeated" ? after > 0 : after >= before * 1.5
-        if gaps || bad || before == 0 || !faster { metrics.missing += 1 }
+        if !stopped || windowEvents.isEmpty || bad || before == 0 || !faster { metrics.missing += 1 }
         if bad { metrics.badInput += 1 }
         metrics.cases += 1
-        if !gaps && !bad && before > 0 && faster { metrics.passed += 1 }
+        if stopped && !windowEvents.isEmpty && !bad && before > 0 && faster { metrics.passed += 1 }
         else { metrics.failures[name, default: 0] += 1 }
     }
 }

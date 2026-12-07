@@ -42,7 +42,7 @@ final class GuidedGestureReplayTests: XCTestCase {
         }
     }
     func testGuidedOpposingPinchesZoomInBothDirections() throws {
-        for (name, expected) in [("pinch-out", [0, 2, 4]), ("pinch-in", [1, 2])] {
+        for (name, expected) in [("pinch-out", [0, 2, 3, 4]), ("pinch-in", [1, 2, 3])] {
             let sessions = try replay(name)
             for index in expected {
                 let amounts = sessions[index].compactMap { event -> Double? in if case let .magnify(value) = event { return value }; return nil }
@@ -60,7 +60,44 @@ final class GuidedGestureReplayTests: XCTestCase {
             }
         }
     }
-    func testFrozenPairCannotGenerateContextMenu() throws {
+    func testThirdContactProbeKeepsThreeFingerSwipeAndCancellationSafe() {
+        func contact(_ id: Int, _ x: Double, _ y: Double) -> Contact {
+            Contact(id: id, position: Point(x: x, y: y))
+        }
+        let pair = [contact(0, 0.2, 0.4), contact(1, 0.4, 0.4)]
+        let third = pair + [contact(2, 0.6, 0.4)]
+        var engine = GestureEngine(), events: [GestureEvent] = []
+        events += engine.advance(TouchFrame(time: 0, contacts: pair, lifts: []))
+        events += engine.advance(TouchFrame(time: 0.05, contacts: third, lifts: []))
+        events += engine.advance(TouchFrame(time: 0.07, contacts: third, isTimer: true))
+        let moved = third.map { contact($0.id, $0.position.x + 0.1, $0.position.y) }
+        events += engine.advance(TouchFrame(time: 0.2, contacts: moved, lifts: []))
+        XCTAssertTrue(events.contains(.systemSwipe(.right)))
+        XCTAssertFalse(events.contains { if case .magnify = $0 { return true }; if case .buttonDown = $0 { return true }; return false })
+
+        var canceled = GestureEngine()
+        _ = canceled.advance(TouchFrame(time: 0, contacts: pair, lifts: []))
+        _ = canceled.advance(TouchFrame(time: 0.05, contacts: third, lifts: []))
+        _ = canceled.cancel()
+        let afterCancel = canceled.advance(TouchFrame(time: 0.1, contacts: [], lifts: []))
+        XCTAssertFalse(afterCancel.contains { if case .magnify = $0 { return true }; if case .buttonDown = $0 { return true }; return false })
+    }
+    func testSwipeWithSmallOppositeContactJitterDoesNotZoom() {
+        var engine = GestureEngine(), events: [GestureEvent] = []
+        for step in 0...20 {
+            let time = Double(step) / 100
+            // One reported contact advances while the other jitters backward
+            // by less than a millimetre and then remains frozen.
+            let moving = Contact(id: 0, position: Point(x: 0.4, y: 0.7 - 0.01 * Double(step)))
+            let frozen = Contact(id: 1, position: Point(x: 0.4, y: 0.5 + min(0.004, 0.001 * Double(step))))
+            events += engine.advance(TouchFrame(time: time, contacts: [moving, frozen], lifts: []))
+            events += engine.advance(TouchFrame(time: time + 0.001, contacts: [moving, frozen], isTimer: true))
+        }
+        events += engine.advance(TouchFrame(time: 0.21, contacts: [], lifts: []))
+        for step in 13...120 { events += engine.advance(TouchFrame(time: Double(step) / 60, contacts: [], isTimer: true)) }
+        XCTAssertFalse(events.contains { if case .magnify = $0 { return true }; if case .buttonDown = $0 { return true }; return false })
+    }
+    func testRecordedTwoFingerTapSessionsDoNotGenerateSpuriousClicks() throws {
         for events in try replay("two-finger-tap") {
             XCTAssertFalse(events.contains { if case .buttonDown = $0 { return true }; return false })
         }

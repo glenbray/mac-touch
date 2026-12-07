@@ -15,15 +15,26 @@ public struct EventPoster {
     private var gestureLocation = CGPoint.zero
     private var scrollActive = false
     private var residualX = 0.0, residualY = 0.0
-    public init(displayBounds: CGRect) { self.displayBounds = displayBounds }
+    private let pointerLocation: () -> CGPoint?
+    private let send: (CGEvent) -> Void
+    private let trusted: () -> Bool
+    public init(displayBounds: CGRect, observer: ((CGEvent) -> Void)? = nil) {
+        self.init(displayBounds: displayBounds, pointerLocation: { CGEvent(source: nil)?.location },
+                  send: { observer?($0); $0.post(tap: .cghidEventTap) }, trusted: { Self.accessibilityGranted })
+    }
+    init(displayBounds: CGRect, pointerLocation: @escaping () -> CGPoint?,
+         send: @escaping (CGEvent) -> Void, trusted: @escaping () -> Bool) {
+        self.displayBounds = displayBounds; self.pointerLocation = pointerLocation; self.send = send; self.trusted = trusted
+    }
     public static var accessibilityGranted: Bool { AXIsProcessTrusted() }
     public static func requestAccessibility() {
         let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
         _ = AXIsProcessTrustedWithOptions(options)
     }
     public mutating func post(_ event: GestureEvent) throws {
-        guard Self.accessibilityGranted else { throw PostingError.accessibilityRequired }
+        guard trusted() else { throw PostingError.accessibilityRequired }
         let cgEvent: CGEvent?
+        let scrollAlreadyActive = scrollActive
         switch event {
         case .gestureLocation(let p):
             gestureLocation = location(p)
@@ -39,27 +50,19 @@ public struct EventPoster {
             let type: CGEventType = button == 1 ? (down ? .rightMouseDown : .rightMouseUp) : (down ? .leftMouseDown : .leftMouseUp)
             cgEvent = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: location(p), mouseButton: mouseButton)
             cgEvent?.setIntegerValueField(.mouseEventClickState, value: Int64(count))
-        case let .scroll(dx, dy):
+        case let .scroll(dx, dy), let .momentum(dx, dy):
             let delta = scrollDelta(dx: dx, dy: dy)
             guard delta != (0, 0) else { return }
             if !scrollActive {
                 for phase: Int64 in [128, 1] {
                     guard let start = Self.scrollEvent(x: 0, y: 0, phase: phase, momentum: 0) else { throw PostingError.cannotCreateEvent }
-                    start.location = gestureLocation; Self.mark(start); start.post(tap: .cghidEventTap)
+                    start.location = gestureLocation; Self.mark(start); send(start)
                 }
             }
             cgEvent = Self.scrollEvent(x: delta.0, y: delta.1, phase: 2, momentum: 0)
             scrollActive = true
-        case .scrollEnd:
+        case .scrollEnd, .momentumEnd:
             guard scrollActive else { residualX = 0; residualY = 0; return }
-            cgEvent = Self.scrollEvent(x: 0, y: 0, phase: 4, momentum: 0)
-            scrollActive = false; residualX = 0; residualY = 0
-        case let .momentum(dx, dy):
-            let delta = scrollDelta(dx: dx, dy: dy)
-            guard delta != (0, 0) else { return }
-            cgEvent = Self.scrollEvent(x: delta.0, y: delta.1, phase: 2, momentum: 0)
-        case .momentumEnd:
-            guard scrollActive else { return }
             cgEvent = Self.scrollEvent(x: 0, y: 0, phase: 4, momentum: 0)
             scrollActive = false; residualX = 0; residualY = 0
         case .magnify(let amount):
@@ -73,21 +76,24 @@ public struct EventPoster {
                   let up = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: false),
                   let modifierUp = CGEvent(keyboardEventSource: nil, virtualKey: 59, keyDown: false) else { throw PostingError.cannotCreateEvent }
             modifierDown.flags = .maskControl; down.flags = .maskControl; up.flags = .maskControl; modifierUp.flags = []
-            for event in [modifierDown, down, up, modifierUp] { Self.mark(event); event.post(tap: .cghidEventTap) }
+            for event in [modifierDown, down, up, modifierUp] { Self.mark(event); send(event) }
             return
         case .gestureEnd:
             if let kind = gestureKind {
                 guard let end = Self.gestureEvent(kind: kind, value: 0, phase: 4, location: gestureLocation) else { throw PostingError.cannotCreateEvent }
-                Self.mark(end); end.post(tap: .cghidEventTap); gestureKind = nil
+                Self.mark(end); send(end); gestureKind = nil
             }
             return
         }
         guard let cgEvent else { throw PostingError.cannotCreateEvent }
         switch event {
-        case .scroll, .scrollEnd, .momentum, .momentumEnd: cgEvent.location = gestureLocation
+        case .scroll, .scrollEnd, .momentum, .momentumEnd:
+            // Posting a wheel event at a stale location moves the system cursor
+            // back there, preventing a mouse from moving during a long glide.
+            cgEvent.location = scrollAlreadyActive ? (pointerLocation() ?? gestureLocation) : gestureLocation
         default: break
         }
-        Self.mark(cgEvent); cgEvent.post(tap: .cghidEventTap)
+        Self.mark(cgEvent); send(cgEvent)
         switch event {
         case .buttonDown(_, let button, _): heldButton = button
         case .buttonUp: heldButton = nil
@@ -115,10 +121,10 @@ public struct EventPoster {
     private mutating func postGesture(kind: Int64, value: Double) throws {
         if gestureKind != kind {
             guard let begin = Self.gestureEvent(kind: kind, value: 0, phase: 1, location: gestureLocation) else { throw PostingError.cannotCreateEvent }
-            Self.mark(begin); begin.post(tap: .cghidEventTap); gestureKind = kind
+            Self.mark(begin); send(begin); gestureKind = kind
         }
         guard let changed = Self.gestureEvent(kind: kind, value: value, phase: 2, location: gestureLocation) else { throw PostingError.cannotCreateEvent }
-        Self.mark(changed); changed.post(tap: .cghidEventTap)
+        Self.mark(changed); send(changed)
     }
     /// Quartz has no public gesture constructor. This macOS-specific event format
     /// is undocumented and must be checked against each supported OS release.
