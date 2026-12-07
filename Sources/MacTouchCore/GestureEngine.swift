@@ -37,6 +37,7 @@ public struct GestureEngine {
     private var suppressSingleUntilLift = false
     private var sessionPeak = 0
     private var sessionEmptySince: Double?
+    private var sessionStart = 0.0
     private var interruptedVelocity: Point?
     public var diagnosticState: String {
         "mode=\(mode) pair=\(String(describing: pairKind)) momentum=\(momentum != nil) interrupted=\(interruptedVelocity != nil) pending=\(pendingMomentum) sessionPeak=\(sessionPeak) panel={\(panel.diagnosticState)}"
@@ -69,6 +70,7 @@ public struct GestureEngine {
             } else {
                 if let empty = sessionEmptySince, frame.time - empty >= 0.06 { sessionPeak = 0 }
                 sessionEmptySince = nil
+                if sessionPeak == 0 { sessionStart = frame.time }
                 sessionPeak = max(sessionPeak, frame.contacts.count)
             }
         }
@@ -86,7 +88,7 @@ public struct GestureEngine {
             let reset = !panel.engaged && frame.contacts.count == 2 ? cancel() : []
             // PanelScroll suppresses ambiguous frozen pairs during and shortly
             // after scrolling, but permits a deliberate two-finger tap at rest.
-            return reset + panel.advance(frame)
+            return reset + panel.advance(frame, landed: sessionStart)
         }
         if frame.lifts != nil && frame.contacts.count == 1 && mode == .idle && panel.inQuietPeriod(at: frame.time) { suppressSingleUntilLift = true }
         if suppressSingleUntilLift {

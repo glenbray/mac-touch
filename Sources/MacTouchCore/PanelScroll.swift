@@ -17,6 +17,7 @@ struct PanelScroll {
     private var decision: Decision = .undecided
     private(set) var tracking = false
     private var pairStart = 0.0
+    private var firstTouch = 0.0
     private var lastBoth = 0.0
     private var lastActivity = 0.0
     private var emptySince: Double?
@@ -53,7 +54,8 @@ struct PanelScroll {
     private func add(_ a: Point, _ b: Point) -> Point { Point(x: a.x + b.x, y: a.y + b.y) }
     private func scale(_ a: Point, _ n: Double) -> Point { Point(x: a.x * n, y: a.y * n) }
 
-    mutating func advance(_ frame: TouchFrame) -> [GestureEvent] {
+    /// `landed` is when the first finger of this touch came down, which can be before the pair was reported.
+    mutating func advance(_ frame: TouchFrame, landed: Double? = nil) -> [GestureEvent] {
         if frame.isTimer { return tick(frame.time, contacts: frame.contacts) }
         var events: [GestureEvent] = []
         if coast != nil && !frame.contacts.isEmpty && touchDuringCoast == nil {
@@ -62,7 +64,7 @@ struct PanelScroll {
             if outputStarted { outputStarted = false; events.append(.momentumEnd) }
         }
         if !tracking && frame.contacts.count == 2 {
-            tracking = true; finalizing = false; pairStart = frame.time; lastActivity = frame.time
+            tracking = true; finalizing = false; pairStart = frame.time; lastActivity = frame.time; firstTouch = landed ?? frame.time
             lastBoth = frame.time
             startOnCoast = touchDuringCoast != nil; coastTouchWasPair = startOnCoast
             decision = .undecided; fingers = [:]; pinchConfirmations = 0; liftPinchConfirmations = 0; coastVelocityFloor = nil
@@ -180,9 +182,13 @@ struct PanelScroll {
             switch decision {
             case .pinch: events.append(.gestureEnd)
             case .undecided:
-                // The quiet period expires before this decision, so the tap is
-                // emitted after the two-contact session rather than inside it.
-                if !startOnCoast && time - pairStart <= 0.31 && lastBoth - pairStart >= 0.08 && time - lastScroll >= 0.5 && fingers.count == 2 && fingers.values.allSatisfy({ !$0.moved }) {
+                // The panel often reports the second finger of a tap a few
+                // frames late and drops it early, so fingers that landed
+                // together need only a brief overlap. Fingers that landed
+                // apart must stay down together for longer.
+                let together = lastBoth - pairStart, apart = pairStart - firstTouch
+                let still = fingers.values.allSatisfy { distance(minus($0.current, $0.origin)) <= settings.movementTolerance }
+                if !startOnCoast && time - pairStart <= 0.31 && (together >= 0.08 || (together >= 0.02 && apart <= 0.06)) && firstTouch - lastScroll >= 0.5 && fingers.count == 2 && still {
                     events += [.move(anchor), .buttonDown(anchor, button: 1, clickCount: 1), .buttonUp(anchor, button: 1, clickCount: 1)]
                 }
             case .scroll: finalizing = true
