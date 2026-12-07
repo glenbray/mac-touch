@@ -40,11 +40,13 @@ struct PanelScroll {
     private var anchor = Point(x: 0, y: 0)
     private var settings: GestureSettings
     init(settings: GestureSettings) { self.settings = settings }
-    var engaged: Bool { tracking || coast != nil || finalizing || touchDuringCoast != nil || catchHeld }
+    /// A scroll the system still considers open, or finger travel not yet sent.
+    private var pendingOutput: Bool { outputStarted || unsent.x != 0 || unsent.y != 0 }
+    var engaged: Bool { tracking || coast != nil || finalizing || touchDuringCoast != nil || catchHeld || pendingOutput }
     var trackedFingerIDs: Set<Int> { Set(fingers.keys) }
     var diagnosticState: String { "tracking=\(tracking) decision=\(decision) coast=\(coast != nil) catch=\(catchHeld) finalizing=\(finalizing)" }
     func inQuietPeriod(at time: Double) -> Bool { time - lastScroll < 0.5 }
-    var hasMomentum: Bool { tracking || coast != nil || finalizing || unsent.x != 0 || unsent.y != 0 }
+    var hasMomentum: Bool { tracking || coast != nil || finalizing || pendingOutput }
     private func distance(_ p: Point) -> Double { hypot(p.x * settings.displayWidthMM, p.y * settings.displayHeightMM) }
     private func dot(_ a: Point, _ b: Point) -> Double { a.x * b.x * settings.displayWidthMM * settings.displayWidthMM + a.y * b.y * settings.displayHeightMM * settings.displayHeightMM }
     private func minus(_ a: Point, _ b: Point) -> Point { Point(x: a.x - b.x, y: a.y - b.y) }
@@ -193,11 +195,13 @@ struct PanelScroll {
             if outputStarted { outputStarted = false; events.append(.momentumEnd) }
         }
         let distanceLeft = hypot(unsent.x * settings.displayWidthPoints, unsent.y * settings.displayHeightPoints)
+        // A rounding residue is not travel; left in place it reads as pending output for ever.
+        if distanceLeft <= 0.000001 { unsent = Point(x: 0, y: 0) }
         if distanceLeft > 0.000001 {
             let speed = hypot(velocity.x * settings.displayWidthPoints, velocity.y * settings.displayHeightPoints)
             let amount = min(distanceLeft, speed > 0 ? speed * dt : distanceLeft / 5)
-            let part = scale(unsent, amount / distanceLeft)
-            unsent = minus(unsent, part)
+            let part = amount >= distanceLeft ? unsent : scale(unsent, amount / distanceLeft)
+            unsent = amount >= distanceLeft ? Point(x: 0, y: 0) : minus(unsent, part)
             events.append(.scroll(dx: part.x, dy: part.y)); outputStarted = true; lastScroll = time
         } else if finalizing && !tracking {
             finalizing = false
@@ -223,6 +227,11 @@ struct PanelScroll {
                                        decayPerSecond: settings.momentumDecay, minimumSpeed: settings.momentumMinimumSpeed,
                                        width: settings.displayWidthPoints, height: settings.displayHeightPoints)
             } else if outputStarted { events.append(.scrollEnd); outputStarted = false }
+        } else if outputStarted && coast == nil && !(tracking && decision == .scroll) {
+            // A pair that lands before a release resolves takes the gesture
+            // over. Unless it scrolls too, nothing else would end the scroll,
+            // and an application holds its edge stretch until the end arrives.
+            events.append(.scrollEnd); outputStarted = false
         }
         if var motion = coast {
             if case let .scroll(dx, dy)? = motion.advance(to: time) { events.append(.momentum(dx: dx, dy: dy)); outputStarted = true; lastScroll = time }
