@@ -2,6 +2,31 @@ import XCTest
 @testable import MacTouchCore
 
 final class PanelLifecycleTests: XCTestCase {
+    func testFrozenPairRightClicksAtRestButNotImmediatelyAfterScroll() {
+        func tap(_ engine: inout GestureEngine, at start: Double) -> [GestureEvent] {
+            let pair = [Contact(id: 0, position: Point(x: 0.4, y: 0.5)), Contact(id: 1, position: Point(x: 0.5, y: 0.5))]
+            var events: [GestureEvent] = []
+            for step in 0...18 {
+                events += engine.advance(TouchFrame(time: start + Double(step) * 0.01, contacts: pair, lifts: []))
+            }
+            events += engine.advance(TouchFrame(time: start + 0.19, contacts: [], lifts: []))
+            for step in 20...30 { events += engine.advance(TouchFrame(time: start + Double(step) * 0.01, contacts: [], isTimer: true)) }
+            return events
+        }
+        var engine = GestureEngine()
+        let atRest = tap(&engine, at: 0)
+        XCTAssertEqual(atRest.filter { if case .buttonDown(_, 1, _) = $0 { return true }; return false }.count, 1)
+        for step in 0...20 {
+            let y = 0.6 - Double(step) * 0.001
+            let pair = [Contact(id: 0, position: Point(x: 0.4, y: y)), Contact(id: 1, position: Point(x: 0.5, y: y))]
+            _ = engine.advance(TouchFrame(time: 1 + Double(step) * 0.03, contacts: pair, lifts: []))
+            _ = engine.advance(TouchFrame(time: 1.001 + Double(step) * 0.03, contacts: pair, isTimer: true))
+        }
+        _ = engine.advance(TouchFrame(time: 1.61, contacts: [], lifts: []))
+        for step in 162...175 { _ = engine.advance(TouchFrame(time: Double(step) / 100, contacts: [], isTimer: true)) }
+        let nearScroll = tap(&engine, at: 1.76)
+        XCTAssertFalse(nearScroll.contains { if case .buttonDown = $0 { return true }; return false })
+    }
     func testRepeatedEmptyReportsClosePinchOnce() {
         var panel = PanelScroll(settings: GestureSettings()), events: [GestureEvent] = []
         for step in 0...12 {

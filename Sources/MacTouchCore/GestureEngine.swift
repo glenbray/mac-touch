@@ -133,12 +133,9 @@ public struct GestureEngine {
         if sessionPeak <= 2 && ((frame.isTimer && (panel.engaged || sessionPeak == 2)) || (panelFrame && (panel.engaged || sessionPeak == 2))) {
             if frame.contacts.count == 2 { suppressSingleUntilLift = false }
             let reset = !panel.engaged && frame.contacts.count == 2 ? cancel() : []
-            let events = panel.advance(frame)
-            // A completely frozen pair is also a possible unobserved swipe.
-            // Do not let it generate a click after sessionPeak has timed out.
-            return reset + events.filter { event in
-                switch event { case .move, .buttonDown, .buttonUp: return false; default: return true }
-            }
+            // PanelScroll suppresses ambiguous frozen pairs during and shortly
+            // after scrolling, but permits a deliberate two-finger tap at rest.
+            return reset + panel.advance(frame)
         }
         if frame.lifts != nil && frame.contacts.count == 1 && mode == .idle && panel.inQuietPeriod(at: frame.time) { suppressSingleUntilLift = true }
         if suppressSingleUntilLift {

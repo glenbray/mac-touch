@@ -230,8 +230,9 @@ for seed in seedBase..<(seedBase + 20) {
         let magnify = emitted.contains { if case .magnify = $0.1 { return true }; return false }
         var ok = true
         if scenario.name == "unobservable" {
-            // A completely frozen pair can be a swipe; suppress the click.
-            if buttons.isEmpty && direct.isEmpty && !magnify { metrics.acceptedInvisibleAtRest += 1 }
+            // At rest a completely frozen pair is deliberately treated as a
+            // right-click, even though it can also be an unobserved swipe.
+            if buttons == [1] && direct.isEmpty && !magnify { metrics.acceptedInvisibleAtRest += 1 }
             else { ok = false; metrics.missing += 1 }
         } else if scenario.name == "pinch-one" {
             // The same observations can be a swipe with one frozen contact.
@@ -278,7 +279,7 @@ for seed in seedBase..<(seedBase + 20) {
             // movement must still produce a magnification gesture.
             if !magnify { ok = false; metrics.missing += 1 }
         }
-        else if scenario.kind == "two-tap" { if !buttons.isEmpty { ok = false; metrics.badInput += 1 } }
+        else if scenario.kind == "two-tap" { if buttons != [1] { ok = false; metrics.missing += 1 } }
         else if scenario.kind == "tap" { if buttons != [0] { ok = false; metrics.missing += 1 } }
         else if scenario.kind == "drag" { if buttons != [0] || !moves { ok = false; metrics.missing += 1 } }
         else if scenario.kind == "long" { if buttons != [1] { ok = false; metrics.missing += 1 } }
