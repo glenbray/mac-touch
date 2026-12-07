@@ -64,6 +64,13 @@ final class RealCaptureTests: XCTestCase {
     func testQuickOneContactFlicksDoNotPressTheButton() throws {
         XCTAssertEqual(try replay("capture-one-contact-flicks").map(pressed), [[], [], [], []])
     }
+    func testSwipesWithAFingerReportedLateOrNeverDoNotPressTheButton() throws {
+        // Two-finger swipes. The second finger showed up 0.21 s late in the first
+        // and never in the second, which ran 107 mm in 0.19 s.
+        let touches = try replay("capture-late-second-finger")
+        XCTAssertEqual(touches.map(pressed), [[], []])
+        XCTAssertTrue(scrolled(touches[0]))
+    }
     func testSqueezesWithOneFingerReportedLateZoomWithoutScrolling() throws {
         // The panel held one finger at its landing place for about 0.15 s while both moved.
         let touches = try replay("capture-squeezes")

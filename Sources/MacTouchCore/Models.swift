@@ -51,7 +51,7 @@ public struct GestureSettings: Codable {
     public var doubleTapInterval = 0.4
     public var longPressDuration = 0.6
     public var movementTolerance = 2.0
-    public var secondFingerGracePeriod = 0.18
+    public var secondFingerGracePeriod = 0.45
     public var doubleTapDistance = 5.0
     public var twoFingerTapMaximumDuration = 0.3
     public var scrollThreshold = 1.5
