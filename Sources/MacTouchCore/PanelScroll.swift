@@ -32,6 +32,7 @@ struct PanelScroll {
     private var uncommitted = Point(x: 0, y: 0)
     private var represented = Point(x: 0, y: 0)
     private var velocity = Point(x: 0, y: 0)
+    private var travel = TravelHistory()
     private var coast: MomentumScroll?
     private var coastVelocityFloor: Point?
     private var lastTick: Double?
@@ -71,7 +72,7 @@ struct PanelScroll {
             lastBoth = frame.time
             startOnCoast = touchDuringCoast != nil; coastTouchWasPair = startOnCoast
             decision = .undecided; fingers = [:]; pinchConfirmations = 0; liftPinchConfirmations = 0; coastVelocityFloor = nil
-            firstMove = nil; movedTogether = false; sentInPair = Point(x: 0, y: 0)
+            firstMove = nil; movedTogether = false; sentInPair = Point(x: 0, y: 0); travel.start(at: frame.time - 1.0 / 60)
             uncommitted = Point(x: 0, y: 0); represented = Point(x: 0, y: 0)
             let a = frame.contacts[0].position, b = frame.contacts[1].position
             anchor = scale(add(a, b), 0.5); previousDistance = distance(minus(a, b))
@@ -104,8 +105,9 @@ struct PanelScroll {
                 // summing whichever contacts move counts delayed catch-up twice.
                 let nets = fingers.values.map { minus($0.current, $0.origin) }
                 if let furthest = nets.max(by: { distance($0) < distance($1) }) {
-                    uncommitted = add(uncommitted, minus(furthest, represented))
-                    represented = furthest
+                    let step = minus(furthest, represented)
+                    uncommitted = add(uncommitted, step); represented = furthest
+                    if distance(step) > 0 { travel.record(represented, at: frame.time) }
                 }
                 lastActivity = frame.time
                 if firstMove == nil { firstMove = frame.time }
@@ -166,10 +168,7 @@ struct PanelScroll {
                     let previousCoast = coast?.velocity
                     if coast != nil { coast = nil }
                     unsent = add(unsent, uncommitted); uncommitted = Point(x: 0, y: 0)
-                    let best = da >= db ? values[0] : values[1]
-                    let bestNet = minus(best.current, best.origin)
-                    let dt = max(1.0 / 60, frame.time - best.firstTime + 1.0 / 60)
-                    let nextVelocity = scale(bestNet, 1 / dt)
+                    let nextVelocity = travel.velocity(at: frame.time, width: settings.displayWidthMM, height: settings.displayHeightMM)
                     // Repeated frozen reports carry no new velocity evidence.
                     if !deltas.isEmpty && distance(nextVelocity) > 0 {
                         if let previousCoast, dot(previousCoast, nextVelocity) > 0 { coastVelocityFloor = previousCoast }
@@ -179,7 +178,12 @@ struct PanelScroll {
                 }
             }
             if frame.contacts.isEmpty {
-                if emptySince == nil { emptySince = frame.time; lastActivity = frame.time }
+                if emptySince == nil {
+                    // Fingers that rested before they left carry no momentum. A finger
+                    // that only looked still shows its real travel in the lift report.
+                    if frame.time - lastActivity >= 0.15 { velocity = Point(x: 0, y: 0) }
+                    emptySince = frame.time; lastActivity = frame.time
+                }
                 // Lift-only movement can be the first evidence of a flick.
                 if decision == .scroll { finalizing = true }
             }

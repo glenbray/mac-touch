@@ -46,6 +46,10 @@ final class RealCaptureTests: XCTestCase {
         let sum = events.reduce((x: 0.0, y: 0.0)) { if case let .scroll(dx, dy) = $1 { return ($0.x + dx, $0.y + dy) }; return $0 }
         return hypot(sum.x, sum.y)
     }
+    /// Points of coast, for a display 1080 points high.
+    private func coast(_ events: [GestureEvent]) -> Double {
+        events.reduce(0) { if case let .momentum(_, dy) = $1 { return $0 + abs(dy) * 1080 }; return $0 }
+    }
     func testRealTwoFingerTapsRightClick() throws {
         let touches = try replay("capture-two-finger-taps")
         // The second finger of the last tap slid 6 mm while it was down.
@@ -87,5 +91,18 @@ final class RealCaptureTests: XCTestCase {
             XCTAssertGreaterThan(zoom(touches[index]), 2)
             XCTAssertEqual(netScroll(touches[index]), 0, accuracy: 0.0001)
         }
+    }
+    func testSwipeThatRestsBeforeLiftingDoesNotCoast() throws {
+        // The fingers moved 67 mm in 0.18 s, then stayed down for 0.23 s. A flick follows.
+        let touches = try replay("capture-swipe-then-rest")
+        XCTAssertTrue(scrolled(touches[0]))
+        XCTAssertEqual(coast(touches[0]), 0)
+        XCTAssertGreaterThan(coast(touches[1]), 3000)
+    }
+    func testSwipeThatSlowsBeforeLiftingCoastsLittle() throws {
+        // 68 mm in 0.83 s, at about 170 points a second by the end.
+        let touches = try replay("capture-slowing-swipe")
+        XCTAssertTrue(scrolled(touches[0]))
+        XCTAssertLessThan(coast(touches[0]), 100)
     }
 }
