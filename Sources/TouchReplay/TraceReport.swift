@@ -44,7 +44,7 @@ private func loadReports(_ url: URL) throws -> [TraceReport] {
 
 /// Drives the recogniser as the app does: reports as they arrived, and a 60 Hz
 /// tick only while contacts are down or output is pending.
-func summarise(traceAt url: URL, descriptor: HIDTouchDescriptor, settings: GestureSettings, gap: Double) throws -> [GestureSummary] {
+func summarise(traceAt url: URL, descriptor: HIDTouchDescriptor, settings: GestureSettings, gap: Double, listing: Int? = nil) throws -> [GestureSummary] {
     let reports = try loadReports(url).filter { descriptor.accepts(reportID: $0.reportID) }
     var engine = GestureEngine(settings: settings)
     var contacts: [Contact] = [], summaries: [GestureSummary] = []
@@ -56,6 +56,7 @@ func summarise(traceAt url: URL, descriptor: HIDTouchDescriptor, settings: Gestu
         guard !summaries.isEmpty else { return }
         var summary = summaries[summaries.count - 1]
         for event in events {
+            if listing == summary.index { fputs(String(format: "%.4f %@\n", time, "\(event)"), stderr) }
             switch event {
             case let .scroll(dx, dy):
                 summary.scrollPx[0] += dx * width; summary.scrollPx[1] += dy * height; open = true
@@ -117,7 +118,7 @@ func summarise(traceAt url: URL, descriptor: HIDTouchDescriptor, settings: Gestu
     }
 }
 
-/// `touch-replay --trace FILE [--descriptor FILE] [--mm WIDTHxHEIGHT] [--gap SECONDS]`
+/// `touch-replay --trace FILE [--descriptor FILE] [--mm WIDTHxHEIGHT] [--gap SECONDS] [--events INDEX]`
 func traceReport(_ arguments: [String]) -> Int32 {
     var options: [String: String] = [:], index = 1
     while index + 1 < arguments.count { options[arguments[index]] = arguments[index + 1]; index += 2 }
@@ -126,7 +127,7 @@ func traceReport(_ arguments: [String]) -> Int32 {
         let descriptor = try HIDTouchDescriptor(data: Data(contentsOf: URL(fileURLWithPath: descriptorPath)))
         var settings = GestureSettings()
         if let size = options["--mm"]?.split(separator: "x").compactMap({ Double($0) }), size.count == 2 { settings.displayWidthMM = size[0]; settings.displayHeightMM = size[1] }
-        let summaries = try summarise(traceAt: URL(fileURLWithPath: arguments[0]), descriptor: descriptor, settings: settings, gap: options["--gap"].flatMap(Double.init) ?? 0.1)
+        let summaries = try summarise(traceAt: URL(fileURLWithPath: arguments[0]), descriptor: descriptor, settings: settings, gap: options["--gap"].flatMap(Double.init) ?? 0.1, listing: options["--events"].flatMap(Int.init))
         let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
         for summary in summaries {
             var rounded = summary
