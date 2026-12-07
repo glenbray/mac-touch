@@ -1,7 +1,8 @@
 import Foundation
 import MacTouchCore
 
-guard CommandLine.arguments.count == 2 else { fputs("Usage: touch-replay RECORDING.jsonl\n", stderr); exit(2) }
+if CommandLine.arguments.count >= 3, CommandLine.arguments[1] == "--trace" { exit(traceReport(Array(CommandLine.arguments.dropFirst(2)))) }
+guard CommandLine.arguments.count == 2 else { fputs("Usage: touch-replay RECORDING.jsonl\n       touch-replay --trace TRACE.jsonl [--descriptor FILE] [--mm WIDTHxHEIGHT] [--gap SECONDS]\n", stderr); exit(2) }
 do {
     let recording = try Recording(contents: Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[1])))
     let parser = try HIDTouchDescriptor(data: recording.device.reportDescriptor)
