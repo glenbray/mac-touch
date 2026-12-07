@@ -23,6 +23,11 @@ struct Metrics {
     var evidenceLate = 0, stepTooLarge = 0, glideMismatch = 0, refreshCollisions = 0
     var acceptedInvisibleAtRest = 0, acceptedOneFingerPinch = 0, acceptedHorizontalLate = 0, trueDistanceUnder80 = 0
 }
+/// How fast a coast may start, as a multiple of the finger's true speed: not a
+/// lost launch, not an excessive jump. Guided trackpad flicks begin momentum
+/// faster than their contact samples. The coast is capped by the travel the
+/// panel showed, so a flick it half hides starts at 0.72 of the finger's speed.
+let launchBounds = 0.7...4.5
 func raw(_ t: Double, _ contacts: [(Int, Bool, Point)]) -> Input {
     var bytes = [UInt8](repeating: 0, count: 64); bytes[0] = 16
     for (slot, item) in contacts.prefix(10).enumerated() {
@@ -47,7 +52,9 @@ func simulated(_ segment: Segment, _ seed: UInt64, _ metrics: inout Metrics) -> 
         hold[1] = hold[0] + 0.10 + 0.08 * rng.random()
     }
     metrics.holds += hold
-    let drop = segment.name != "unobservable" && segment.kind == "scroll" && segment.duration < 0.4 && rng.random() < 0.78
+    // In 144 recorded two-finger swipes the panel dropped and froze a contact
+    // only in swipes shorter than 0.24 s. Longer ones were tracked to the lift.
+    let drop = segment.name != "unobservable" && segment.kind == "scroll" && segment.duration < 0.25 && rng.random() < 0.78
     let freezeSecond = segment.kind == "scroll" && !segment.name.hasPrefix("horizontal") && segment.name != "unobservable" && rng.random() < 0.85
     if drop { metrics.recreations += 1 }
     let gapStart = min(segment.duration - 0.04, 0.065 + hold[0] * 0.30), gapEnd = gapStart + 0.022

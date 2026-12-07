@@ -182,9 +182,7 @@ for seed in seedBase..<(seedBase + 20) {
             if scenario.duration <= 0.32, let firstGlide = glide.first {
                 let release = abs(scenario.displacement / scenario.duration)
                 let actual = abs(firstGlide) * 60
-                // Guided trackpad flicks begin momentum faster than their
-                // contact samples. Reject a lost launch or an excessive jump.
-                if actual < release * 0.75 || actual > release * 4.5 { ok = false; metrics.glideMismatch += 1 }
+                if !launchBounds.contains(actual / release) { ok = false; metrics.glideMismatch += 1 }
             }
             var buckets: [Int: Int] = [:]
             for (time, event) in emitted {
