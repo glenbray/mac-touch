@@ -20,7 +20,7 @@ struct Metrics {
     var distanceRatio: [Double] = [], steps: [Double] = [], coasts = 0, reports = 0
     var cadence: [Double] = [], holds: [Double] = [], recreations = 0
     var failures: [String: Int] = [:]
-    var evidenceLate = 0, stepTooLarge = 0, glideMismatch = 0, refreshCollisions = 0
+    var evidenceLate = 0, falseJumps = 0, glideMismatch = 0, refreshCollisions = 0
     var acceptedInvisibleAtRest = 0, acceptedOneFingerPinch = 0, acceptedHorizontalLate = 0, trueDistanceUnder80 = 0
 }
 /// How fast a coast may start, as a multiple of the finger's true speed: not a
@@ -55,13 +55,14 @@ func simulated(_ segment: Segment, _ seed: UInt64, _ metrics: inout Metrics) -> 
     // In 144 recorded two-finger swipes the panel dropped and froze a contact
     // only in swipes shorter than 0.24 s. Longer ones were tracked to the lift.
     let drop = segment.name != "unobservable" && segment.kind == "scroll" && segment.duration < 0.25 && rng.random() < 0.78
-    let freezeSecond = segment.kind == "scroll" && !segment.name.hasPrefix("horizontal") && segment.name != "unobservable" && rng.random() < 0.85
+    let freezeSecond = segment.name != "held-oscillation" && segment.kind == "scroll" && !segment.name.hasPrefix("horizontal") && segment.name != "unobservable" && rng.random() < 0.85
     if drop { metrics.recreations += 1 }
     let gapStart = min(segment.duration - 0.04, 0.065 + hold[0] * 0.30), gapEnd = gapStart + 0.022
     func truePoint(_ id: Int, _ t: Double) -> Point {
         let progress: Double
         if segment.kind == "drag" { progress = max(0, min(1, (t - 0.68) / max(0.01, segment.duration - 0.68))) }
         else { progress = max(0, min(1, t / segment.duration)) }
+        if segment.name == "held-oscillation" { return Point(x: 0.42 + Double(id) * 0.10, y: 0.5 + segment.displacement * sin(2 * .pi * min(t, segment.duration) / 0.8)) }
         if segment.name == "horizontal-one-frozen" { return Point(x: 0.4 + Double(id) * 0.2 + segment.displacement * progress, y: 0.5) }
         if segment.kind == "pinch" { return Point(x: 0.4 + Double(id) * 0.2 + (segment.name == "pinch-one" && id == 0 ? 0 : (id == 0 ? -1 : 1) * segment.displacement * progress), y: 0.5) }
         if segment.name == "horizontal" { return Point(x: 0.42 + Double(id) * 0.10 + segment.displacement * progress, y: 0.65) }
