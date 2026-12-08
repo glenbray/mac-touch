@@ -3,8 +3,16 @@ import XCTest
 
 final class HeldDragLatencyTests: XCTestCase {
     func testContinuousHeldDragTracksReportedPosition() {
+        replay(period: 0.8)
+    }
+
+    func testFastHeldDragTracksReportedPosition() {
+        replay(period: 0.25)
+    }
+
+    private func replay(period: Double) {
         var engine = GestureEngine(), delivered = 0.0, maxError = 0.0
-        let amplitude = 0.14, period = 0.8, duration = 3.2
+        let amplitude = 0.14, duration = period * 4
         let fps = 60.0, reportHz = 100.0
         var nextReport = 0, nextTick = 0
         var reported = 0.0, ticks = 0
@@ -29,7 +37,7 @@ final class HeldDragLatencyTests: XCTestCase {
             }
         }
         let peakSpeed = amplitude * 1080 * 2 * Double.pi / period
-        let delay = (0...400).map { Double($0) / 1000 }.min { a, b in
+        let delay = (0...Int(period * 500)).map { Double($0) / 1000 }.min { a, b in
             func error(_ lag: Double) -> Double {
                 samples.reduce(0) { total, sample in
                     let expected = amplitude * sin(2 * .pi * (sample.0 - lag) / period)
@@ -38,7 +46,7 @@ final class HeldDragLatencyTests: XCTestCase {
             }
             return error(a) < error(b)
         }!
-        print("HELD_DRAG ticks=\(ticks) max_error_px=\(maxError) equivalent_ms=\(maxError / peakSpeed * 1000) fitted_delay_ms=\(delay * 1000)")
+        print("HELD_DRAG period=\(period) ticks=\(ticks) max_error_px=\(maxError) equivalent_ms=\(maxError / peakSpeed * 1000) fitted_delay_ms=\(delay * 1000)")
         XCTAssertLessThan(maxError, 8, "held scroll should follow reported finger position")
     }
 }
