@@ -32,7 +32,6 @@ struct PanelScroll {
     private var uncommitted = Point(x: 0, y: 0)
     private var represented = Point(x: 0, y: 0)
     private var coherentMotion = false
-    private var coherentSpeed = 0.0
     private var velocity = Point(x: 0, y: 0)
     private var travel = TravelHistory()
     private var coast: MomentumScroll?
@@ -70,7 +69,7 @@ struct PanelScroll {
             lastBoth = frame.time
             decision = .undecided; fingers = [:]; pinchConfirmations = 0; liftPinchConfirmations = 0
             firstMove = nil; movedTogether = false; sentInPair = Point(x: 0, y: 0); travel.start(at: frame.time - 1.0 / 60)
-            uncommitted = Point(x: 0, y: 0); represented = Point(x: 0, y: 0); coherentMotion = false; coherentSpeed = 0
+            uncommitted = Point(x: 0, y: 0); represented = Point(x: 0, y: 0); coherentMotion = false
             let a = frame.contacts[0].position, b = frame.contacts[1].position
             anchor = scale(add(a, b), 0.5); previousDistance = distance(minus(a, b))
             for contact in frame.contacts { fingers[contact.id] = Finger(origin: contact.position, current: contact.position, firstTime: frame.time, lastSeen: frame.time) }
@@ -97,16 +96,11 @@ struct PanelScroll {
                 if finger.moved && distance(delta) > 0 && dot(delta, net) > 0 { deltas.append(delta); finger.current = contact.position }
                 finger.liftedAt = frame.time; fingers[contact.id] = finger
             }
-            // A matched pair supplies current movement speed. Unlike the
-            // whole-gesture velocity used for coasting, it stays responsive
-            // after a reversal. Frozen or mismatched contacts keep smoothing.
+            // Matched motion can be delivered without a drain cap. Frozen or
+            // mismatched contacts keep smoothing, and coast velocity is separate.
             if deltas.count == 2 {
                 let a = distance(deltas[0]), b = distance(deltas[1])
                 coherentMotion = min(a, b) >= max(a, b) * 0.5 && dot(deltas[0], deltas[1]) > 0.9 * a * b
-                if coherentMotion {
-                    let step = deltas[0]
-                    coherentSpeed = hypot(step.x * settings.displayWidthPoints, step.y * settings.displayHeightPoints) / max(0.008, frame.time - lastActivity)
-                }
             } else if !deltas.isEmpty { coherentMotion = false }
             if !deltas.isEmpty {
                 // Use the contact with the greatest observed displacement;
@@ -135,7 +129,13 @@ struct PanelScroll {
                 let transverse = sqrt(max(0, distance(moving) * distance(moving) - along * along))
                 let transverseScroll = transverse >= 0.05 && transverse > along * 2
                 let distanceNow = distance(minus(values[0].current, values[1].current))
-                let pinch = da >= 1.0 && db >= 1.0 && dot(a, b) < -0.5 * da * db && small >= big * 0.08 && abs(distanceNow - previousDistance) >= 3
+                // Small, balanced opposing movements give early evidence of a pinch.
+                // An uneven pair needs more evidence: a frozen contact can jitter
+                // against a moving swipe and must not turn it into a pinch.
+                let separation = abs(distanceNow - previousDistance)
+                let balanced = da >= 0.1 && db >= 0.1 && small >= big * 0.35 && separation >= 0.2
+                let uneven = da >= 1 && db >= 1 && small >= big * 0.08 && separation >= 3
+                let pinch = (balanced || uneven) && dot(a, b) < -0.5 * da * db
                 pinchConfirmations = pinch ? pinchConfirmations + 1 : 0
                 // The panel can reveal the weaker finger in just two reports,
                 // immediately before its partner lifts. Require nearly opposite
@@ -221,8 +221,7 @@ struct PanelScroll {
         if distanceLeft <= 0.000001 { unsent = Point(x: 0, y: 0) }
         if distanceLeft > 0.000001 {
             let speed = hypot(velocity.x * settings.displayWidthPoints, velocity.y * settings.displayHeightPoints)
-            let deliverySpeed = coherentMotion && tracking && decision == .scroll ? max(speed, coherentSpeed * 1.2) : speed
-            let amount = min(distanceLeft, max(6, deliverySpeed > 0 ? deliverySpeed * dt : distanceLeft / 5))
+            let amount = coherentMotion && tracking && decision == .scroll ? distanceLeft : min(distanceLeft, max(6, speed > 0 ? speed * dt : distanceLeft / 5))
             let part = amount >= distanceLeft ? unsent : scale(unsent, amount / distanceLeft)
             unsent = amount >= distanceLeft ? Point(x: 0, y: 0) : minus(unsent, part)
             events.append(.scroll(dx: part.x, dy: part.y)); outputStarted = true; lastScroll = time
