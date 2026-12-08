@@ -3,7 +3,7 @@ import Foundation
 /// Deterministic state machine. Call advance with the current contacts at timer deadlines
 /// to trigger a stationary long press.
 public struct GestureEngine {
-    private enum Mode { case idle, single, drag, pair, three, multi }
+    private enum Mode { case idle, single, drag, pair, three, four, multi }
     private var mode: Mode = .idle
     private var startTime = 0.0
     private var start = Point(x: 0, y: 0)
@@ -157,10 +157,12 @@ public struct GestureEngine {
             lastTap = nil
             return events
         }
-        if touches.count == 3 {
-            let center = Point(x: touches.map(\.position.x).reduce(0, +) / 3, y: touches.map(\.position.y).reduce(0, +) / 3)
-            if mode != .three {
-                let events = cancel(); mode = .three; activeIDs = ids
+        if touches.count == 3 || touches.count == 4 {
+            let count = Double(touches.count)
+            let center = Point(x: touches.map(\.position.x).reduce(0, +) / count, y: touches.map(\.position.y).reduce(0, +) / count)
+            let swipeMode: Mode = touches.count == 3 ? .three : .four
+            if mode != swipeMode {
+                let events = cancel(); mode = swipeMode; activeIDs = ids
                 startTime = frame.time; swipeStart = center; swipeFired = false
                 return events
             }
@@ -175,7 +177,7 @@ public struct GestureEngine {
             }
             return []
         }
-        if touches.count > 3 || (mode == .three && !touches.isEmpty) {
+        if touches.count > 4 || ((mode == .three || mode == .four) && !touches.isEmpty) {
             let events = cancel(); mode = .multi
             return events
         }

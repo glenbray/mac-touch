@@ -122,7 +122,7 @@ struct PanelScroll {
                 let transverse = sqrt(max(0, distance(moving) * distance(moving) - along * along))
                 let transverseScroll = transverse >= 0.05 && transverse > along * 2
                 let distanceNow = distance(minus(values[0].current, values[1].current))
-                let pinch = da >= 1.0 && db >= 1.0 && dot(a, b) < 0 && small >= big * 0.08 && abs(distanceNow - previousDistance) >= 6
+                let pinch = da >= 1.0 && db >= 1.0 && dot(a, b) < -0.5 * da * db && small >= big * 0.08 && abs(distanceNow - previousDistance) >= 3
                 pinchConfirmations = pinch ? pinchConfirmations + 1 : 0
                 // The panel can reveal the weaker finger in just two reports,
                 // immediately before its partner lifts. Require nearly opposite
@@ -208,7 +208,7 @@ struct PanelScroll {
         if distanceLeft <= 0.000001 { unsent = Point(x: 0, y: 0) }
         if distanceLeft > 0.000001 {
             let speed = hypot(velocity.x * settings.displayWidthPoints, velocity.y * settings.displayHeightPoints)
-            let amount = min(distanceLeft, speed > 0 ? speed * dt : distanceLeft / 5)
+            let amount = min(distanceLeft, max(6, speed > 0 ? speed * dt : distanceLeft / 5))
             let part = amount >= distanceLeft ? unsent : scale(unsent, amount / distanceLeft)
             unsent = amount >= distanceLeft ? Point(x: 0, y: 0) : minus(unsent, part)
             events.append(.scroll(dx: part.x, dy: part.y)); outputStarted = true; lastScroll = time

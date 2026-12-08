@@ -27,10 +27,14 @@ public struct EventPoster {
     private var residualX = 0.0, residualY = 0.0
     private let pointerLocation: () -> CGPoint?
     private let send: (CGEvent) -> Void
+    private var captureCursor = false
+    private var cursorAnchor: CGPoint?
+    public var isCursorCaptured: Bool { cursorAnchor != nil }
     private let trusted: () -> Bool
     public init(displayBounds: CGRect, observer: ((CGEvent) -> Void)? = nil) {
         self.init(displayBounds: displayBounds, pointerLocation: { CGEvent(source: nil)?.location },
                   send: { observer?($0); $0.post(tap: .cghidEventTap) }, trusted: { Self.accessibilityGranted })
+        self.captureCursor = true
     }
     init(displayBounds: CGRect, pointerLocation: @escaping () -> CGPoint?, send: @escaping (CGEvent) -> Void,
          trusted: @escaping () -> Bool, now: @escaping () -> Double = { ProcessInfo.processInfo.systemUptime }) {
@@ -108,8 +112,18 @@ public struct EventPoster {
     }
     private mutating func postFingers(_ delta: (Int32, Int32)) throws {
         let start = wheel == .idle ? gestureLocation : nil
-        if wheel == .idle { try postWheel(phase: 128, at: start); try postWheel(phase: 1, at: start) }
-        try postWheel(delta, phase: 2, at: start)
+        if wheel == .idle {
+            if captureCursor {
+                guard let anchor = pointerLocation() else { throw PostingError.cannotCreateEvent }
+                guard CGDisplayHideCursor(CGMainDisplayID()) == .success else { throw PostingError.cannotCreateEvent }
+                cursorAnchor = anchor
+                guard CGWarpMouseCursorPosition(gestureLocation) == .success else { restoreCursor(); throw PostingError.cannotCreateEvent }
+            }
+            do { try postWheel(phase: 128, at: start); try postWheel(phase: 1, at: start) }
+            catch { restoreCursor(); throw error }
+        }
+        do { try postWheel(delta, phase: 2, at: start) }
+        catch { restoreCursor(); throw error }
         wheel = .fingers
     }
     /// Ends the scroll, then posts may-begin and cancelled, as a trackpad does for
@@ -117,6 +131,7 @@ public struct EventPoster {
     /// coasting by itself after a touch stops the page.
     private mutating func endWheel() throws {
         let was = wheel
+        defer { restoreCursor() }
         wheel = .idle; residualX = 0; residualY = 0
         switch was {
         case .idle: return
@@ -124,6 +139,12 @@ public struct EventPoster {
         case .coasting: try postWheel(momentum: 3)
         }
         try postWheel(phase: 128); try postWheel(phase: 8)
+    }
+    private mutating func restoreCursor() {
+        guard let anchor = cursorAnchor else { return }
+        cursorAnchor = nil
+        CGWarpMouseCursorPosition(anchor)
+        CGDisplayShowCursor(CGMainDisplayID())
     }
     /// A mouse moved the pointer since the last wheel event. The finger phase goes
     /// to the window under each event, so it ends where it ran and the coast

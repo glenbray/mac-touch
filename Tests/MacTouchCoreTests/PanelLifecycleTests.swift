@@ -2,6 +2,32 @@ import XCTest
 @testable import MacTouchCore
 
 final class PanelLifecycleTests: XCTestCase {
+    func testFourFingerSwipesRetainThreeFingerBehavior() {
+        for count in [3, 4] {
+            for (dx, dy, direction) in [(-0.1, 0.0, SwipeDirection.left), (0.1, 0.0, .right), (0.0, -0.2, .up)] {
+                var engine = GestureEngine()
+                func contacts(_ x: Double, _ y: Double) -> [Contact] {
+                    (0..<count).map { Contact(id: $0, position: Point(x: 0.4 + Double($0) * 0.02 + x, y: 0.5 + y)) }
+                }
+                _ = engine.advance(TouchFrame(time: 0, contacts: contacts(0, 0), lifts: []))
+                let events = engine.advance(TouchFrame(time: 0.1, contacts: contacts(dx, dy), lifts: []))
+                XCTAssertTrue(events.contains(.systemSwipe(direction)))
+            }
+        }
+    }
+    func testSlowDragDeliversFingerDistanceWhileHeld() {
+        var panel = PanelScroll(settings: GestureSettings()), events: [GestureEvent] = []
+        for step in 0...40 {
+            let time = Double(step) * 0.05
+            let y = 0.5 + Double(step) * 0.001
+            let pair = [Contact(id: 0, position: Point(x: 0.4, y: y)), Contact(id: 1, position: Point(x: 0.5, y: y))]
+            events += panel.advance(TouchFrame(time: time, contacts: pair, lifts: []))
+            events += panel.advance(TouchFrame(time: time + 0.001, contacts: pair, isTimer: true))
+        }
+        let distance = events.reduce(0.0) { sum, event in if case let .scroll(_, dy) = event { return sum + dy }; return sum }
+        XCTAssertEqual(distance, 0.04, accuracy: 0.00001)
+    }
+
     func testFrozenPairRightClicksAtRestButNotImmediatelyAfterScroll() {
         func tap(_ engine: inout GestureEngine, at start: Double) -> [GestureEvent] {
             let pair = [Contact(id: 0, position: Point(x: 0.4, y: 0.5)), Contact(id: 1, position: Point(x: 0.5, y: 0.5))]

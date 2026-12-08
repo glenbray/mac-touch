@@ -329,7 +329,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             case .scroll, .scrollEnd: view?.label = "Two-finger scroll"
             case .momentum, .momentumEnd: view?.label = "Scroll momentum"
             case .magnify, .gestureEnd: view?.label = "Pinch zoom"
-            case .systemSwipe(let direction): view?.label = "Three-finger swipe \(direction)"
+            case .systemSwipe(let direction): view?.label = "System swipe \(direction)"
             }
             do { try poster?.post(event) }
             catch PostingError.unsupportedGesture { view?.label = "Gesture recognised; posting is not supported yet" }

@@ -44,6 +44,7 @@ const port = Number(option('--port', 19222));
 const profile = option('--profile', '/tmp/mac-touch-helium');
 const startScale = Number(option('--scale', 1));
 const keep = flag('--keep');
+const cursorAway = flag('--cursor-away');
 const waitSeconds = Number(option('--wait', 3 * 3600));
 const startNow = flag('--start-now');
 const only = option('--steps', null);
@@ -116,6 +117,7 @@ async function replayMode(out) {
     else await run(simulator, ['--emit', file, '--scenario', spec.names.join(','), '--gap', String(spec.gap), '--target-x', String(target.x), '--target-y', String(target.y)]);
     const replay = JSON.parse(await readFile(file, 'utf8'));
     replay.targetPID = pid;
+    replay.cursorAway = cursorAway;
     await writeFile(file, JSON.stringify(replay));
     // The page keeps its context menu shut. An open one takes the wheel events of every replay after it.
     await page.evaluate('__mt.blockMenu = true; __mt.reset()');
