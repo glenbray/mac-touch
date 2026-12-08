@@ -32,18 +32,7 @@ if arguments.contains("--prove-ambiguity") {
     exit(swipeReports == tapReports ? 0 : 1)
 }
 let descriptorURL = Bundle.module.url(forResource: "sis-descriptor", withExtension: "bin")!
-if let index = arguments.firstIndex(of: "--panel-corpus"), index + 1 < arguments.count {
-    var discarded = Metrics(), rows: [String] = []
-    let flick = scenarios.first { $0.name == "flick" }!
-    for i in 0..<35 {
-        for input in simulated(flick, UInt64(1001 + i), &discarded) {
-            let row: [String: Any] = ["kind": "hid-report", "reportID": 16, "time": input.time + Double(i), "bytes": input.bytes.map { String(format: "%02x", $0) }.joined()]
-            rows.append(String(decoding: try JSONSerialization.data(withJSONObject: row), as: UTF8.self))
-        }
-    }
-    try (rows.joined(separator: "\n") + "\n").write(toFile: arguments[index + 1], atomically: true, encoding: .utf8)
-    exit(0)
-}
+try runCorpusCommand()
 if arguments.contains("--prove-motion-ambiguity") {
     var discarded = Metrics()
     let pinch = scenarios.first { $0.name == "pinch-one" }!
@@ -54,6 +43,7 @@ if arguments.contains("--prove-motion-ambiguity") {
 }
 // Scenarios for driving real apps with --emit. The scored splits leave them out.
 let emitOnly = [
+    Segment(name: "held-oscillation", fingers: 2, duration: 3.2, displacement: 0.14, kind: "scroll"),
     Segment(name: "nudge", fingers: 2, duration: 0.10, displacement: -0.025, kind: "scroll"),
     Segment(name: "nudge-down", fingers: 2, duration: 0.10, displacement: 0.025, kind: "scroll"),
     Segment(name: "overscroll", fingers: 2, duration: 0.6, displacement: 0.20, kind: "scroll")
@@ -77,45 +67,30 @@ if let index = arguments.firstIndex(of: "--emit"), index + 1 < arguments.count {
     exit(0)
 }
 let descriptor = try HIDTouchDescriptor(data: Data(contentsOf: descriptorURL))
-if let index = arguments.firstIndex(of: "--real"), index + 1 < arguments.count {
-    struct Recorded: Decodable { let time: Double; let bytes: String; let reportID: Int }
-    let rows = try JSONDecoder().decode([Recorded].self, from: Data(contentsOf: URL(fileURLWithPath: arguments[index + 1])))
-    var sessions: [[Recorded]] = []
-    for row in rows {
-        if let last = sessions.last?.last, row.time - last.time < 0.10 { sessions[sessions.count - 1].append(row) }
-        else { sessions.append([row]) }
+try runRealCaptureCommand()
+// Judge output against the simulated finger's known path, not a per-frame
+// speed ceiling: a delayed report can legitimately reveal earlier travel.
+func falseTravel(_ events: [(Double, GestureEvent)], scenario: Segment) -> Double {
+    var cumulative = 0.0, worst = 0.0
+    let sign = scenario.displacement < 0 ? -1.0 : 1.0
+    for (time, event) in events {
+        guard case let .scroll(x, y) = event else { continue }
+        cumulative += (scenario.name.hasPrefix("horizontal") ? x : y) * sign
+        let actual = abs(scenario.displacement) * min(1, max(0, time / scenario.duration))
+        worst = max(worst, -cumulative, cumulative - actual)
     }
-    var summary: [[String: Any]] = []
-    for (index, session) in sessions.enumerated() {
-        guard let first = session.first else { continue }
-        var engine = GestureEngine(), contacts: [Contact] = [], events: [(Double, GestureEvent)] = [], origins: [Int: Point] = [:], nets: [Int: Point] = [:]
-        var tick = first.time + 1.0 / 60
-        for row in session {
-            while tick < row.time { events += engine.advance(TouchFrame(time: tick, contacts: contacts, isTimer: true)).map { (tick, $0) }; tick += 1.0 / 60 }
-            var bytes: [UInt8] = []; var i = row.bytes.startIndex
-            while i < row.bytes.endIndex { let j = row.bytes.index(i, offsetBy: 2); bytes.append(UInt8(row.bytes[i..<j], radix: 16)!); i = j }
-            let decoded = try descriptor.decode(reportID: row.reportID, payload: Data(bytes.dropFirst()))
-            for contact in decoded.contacts + decoded.lifts {
-                if origins[contact.id] == nil { origins[contact.id] = contact.position }
-                let origin = origins[contact.id]!
-                nets[contact.id] = Point(x: contact.position.x - origin.x, y: contact.position.y - origin.y)
-            }
-            contacts = decoded.contacts
-            events += engine.advance(TouchFrame(time: row.time, contacts: contacts, lifts: decoded.lifts, scanTime: decoded.scanTime)).map { (row.time, $0) }
-        }
-        for _ in 0..<120 { events += engine.advance(TouchFrame(time: tick, contacts: [], isTimer: true)).map { (tick, $0) }; tick += 1.0 / 60 }
-        let direct = events.compactMap { _, e -> Double? in if case let .scroll(_, y) = e { return y }; return nil }
-        let coast = events.compactMap { _, e -> Double? in if case let .momentum(_, y) = e { return y }; return nil }
-        let expected = nets.values.max(by: { abs($0.y) < abs($1.y) })?.y ?? 0
-        let zoomTime = events.first { if case .magnify = $0.1 { return true }; return false }?.0
-        let preZoom = events.filter { zoomTime == nil || $0.0 < zoomTime! }.reduce(0.0) { total, item in
-            if case let .scroll(x, y) = item.1 { return total + hypot(x, y) }
-            return total
-        }
-        summary.append(["session":index,"start":first.time,"bestFingerY":expected,"scrollY":direct.reduce(0,+),"maxStepY":direct.map(abs).max() ?? 0,"coastY":coast.reduce(0,+),"buttonCount":events.filter { if case .buttonDown = $0.1 { return true }; return false }.count,"pinchCount":events.filter { if case .magnify = $0.1 { return true }; return false }.count,"zoomLatency":zoomTime.map { $0 - first.time } ?? -1,"preZoomTravel":preZoom])
-    }
-    print(String(decoding: try JSONSerialization.data(withJSONObject: summary, options: [.prettyPrinted, .sortedKeys]), as: UTF8.self)); exit(0)
+    return worst
 }
+if arguments.contains("--prove-jump-gate") {
+    let scenario = scenarios.first { $0.name == "slow" }!
+    let good: [(Double, GestureEvent)] = [(0.35, .scroll(dx: 0, dy: -0.10))]
+    let ahead: [(Double, GestureEvent)] = [(0.10, .scroll(dx: 0, dy: -0.15))]
+    let backwards: [(Double, GestureEvent)] = [(0.10, .scroll(dx: 0, dy: 0.02))]
+    let proven = falseTravel(good, scenario: scenario) < 2.0 / 4095 && falseTravel(ahead, scenario: scenario) > 2.0 / 4095 && falseTravel(backwards, scenario: scenario) > 2.0 / 4095
+    print("jump gate valid=\(proven) ahead=\(falseTravel(ahead, scenario: scenario)) backwards=\(falseTravel(backwards, scenario: scenario))")
+    exit(proven ? 0 : 1)
+}
+var jumpAudits: [[String: Any]] = []
 var metrics = Metrics()
 for seed in seedBase..<(seedBase + 20) {
     for scenario in scenarios {
@@ -172,7 +147,11 @@ for seed in seedBase..<(seedBase + 20) {
             if scenario.duration <= 0.32 && glide.isEmpty { ok = false; metrics.missing += 1 }
             if let maxStep = direct.map({ abs($0) }).max() {
                 metrics.steps.append(maxStep)
-                if maxStep > abs(scenario.displacement / scenario.duration) / 60 * 1.5 { ok = false; metrics.stepTooLarge += 1 }
+                let extra = falseTravel(emitted, scenario: scenario)
+                if extra > 2.0 / 4095 { ok = false; metrics.falseJumps += 1 }
+                if maxStep > abs(scenario.displacement / scenario.duration) / 60 * 1.5 {
+                    jumpAudits.append(["seed": seed, "scenario": scenario.name, "maxStep": maxStep, "falseTravel": extra, "falseJump": extra > 2.0 / 4095])
+                }
             }
             let firstScroll = emitted.first { if case .scroll = $0.1 { return true }; return false }?.0
             if let firstEvidence, let firstScroll, firstScroll - firstEvidence > 1.0 / 60 + 0.0001 {
@@ -275,24 +254,12 @@ for seed in seedBase..<(seedBase + 20) {
     }
 }
 func mean(_ values: [Double]) -> Double { values.isEmpty ? 0 : values.reduce(0, +) / Double(values.count) }
-let score = 100 * Double(metrics.passed) / Double(max(1, metrics.cases))
-var output: [String: Any] = ["split": split, "baseline": baseline, "acceptedInvisibleAtRest": metrics.acceptedInvisibleAtRest, "acceptedOneFingerPinch": metrics.acceptedOneFingerPinch, "acceptedHorizontalLate": metrics.acceptedHorizontalLate, "trueDistanceUnder80": metrics.trueDistanceUnder80, "score": score, "cases": metrics.cases, "passed": metrics.passed, "badInput": metrics.badInput, "missing": metrics.missing, "reversals": metrics.reversals, "evidenceLate": metrics.evidenceLate, "stepTooLarge": metrics.stepTooLarge, "glideMismatch": metrics.glideMismatch, "refreshCollisions": metrics.refreshCollisions, "meanDistanceRatio": mean(metrics.distanceRatio), "meanMaximumStep": mean(metrics.steps), "coasts": metrics.coasts, "reports": metrics.reports, "meanCadenceMs": mean(metrics.cadence) * 1000, "meanHoldMs": mean(metrics.holds) * 1000, "recreations": metrics.recreations, "failures": metrics.failures]
-if let index = arguments.firstIndex(of: "--trackpad"), index + 1 < arguments.count {
-    let text = try String(contentsOfFile: arguments[index + 1], encoding: .utf8)
-    var times: [Double] = [], contact = 0, momentum = 0
-    for line in text.split(separator: "\n") {
-        guard let row = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
-              row["type"] as? Int == 22, let timestamp = row["timestampNanoseconds"] as? NSNumber,
-              let fields = row["integers"] as? [String: Int] else { continue }
-        times.append(timestamp.doubleValue / 1e9)
-        if fields["123", default: 0] == 0 && fields["99", default: 0] == 2 { contact += 1 }
-        if fields["123", default: 0] != 0 { momentum += 1 }
-    }
-    let intervals = zip(times, times.dropFirst()).map { $1 - $0 }.filter { $0 > 0 && $0 < 0.05 }.sorted()
-    let median = intervals.isEmpty ? 0 : intervals[intervals.count / 2]
-    output["trackpadReference"] = ["scrollEvents": times.count, "contactChanges": contact, "momentumEvents": momentum,
-                                    "medianIntervalMs": median * 1000, "simulatedIntervalMs": 1000.0 / 60.0,
-                                    "note": "Capture does not contain physical finger paths, so matched-distance speed and glide ratios cannot be inferred."] as [String: Any]
+if arguments.contains("--audit-jumps") {
+    let data = try JSONSerialization.data(withJSONObject: jumpAudits, options: [.prettyPrinted, .sortedKeys])
+    fputs(String(decoding: data, as: UTF8.self) + "\n", stderr)
 }
+let score = 100 * Double(metrics.passed) / Double(max(1, metrics.cases))
+var output: [String: Any] = ["split": split, "baseline": baseline, "acceptedInvisibleAtRest": metrics.acceptedInvisibleAtRest, "acceptedOneFingerPinch": metrics.acceptedOneFingerPinch, "acceptedHorizontalLate": metrics.acceptedHorizontalLate, "trueDistanceUnder80": metrics.trueDistanceUnder80, "score": score, "cases": metrics.cases, "passed": metrics.passed, "badInput": metrics.badInput, "missing": metrics.missing, "reversals": metrics.reversals, "evidenceLate": metrics.evidenceLate, "falseJumps": metrics.falseJumps, "glideMismatch": metrics.glideMismatch, "refreshCollisions": metrics.refreshCollisions, "meanDistanceRatio": mean(metrics.distanceRatio), "meanMaximumStep": mean(metrics.steps), "coasts": metrics.coasts, "reports": metrics.reports, "meanCadenceMs": mean(metrics.cadence) * 1000, "meanHoldMs": mean(metrics.holds) * 1000, "recreations": metrics.recreations, "failures": metrics.failures]
+try addTrackpadReference(to: &output)
 let data = try JSONSerialization.data(withJSONObject: output, options: [.prettyPrinted, .sortedKeys])
 print(String(decoding: data, as: UTF8.self))

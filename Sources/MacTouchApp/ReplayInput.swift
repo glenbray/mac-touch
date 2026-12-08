@@ -6,7 +6,7 @@ import MacTouchOutput
 /// Feeds a recorded HID stream into the same engine and event poster as live touch.
 final class ReplayInput {
     struct Record: Decodable { let time: Double; let bytes: [UInt8] }
-    struct File: Decodable { let descriptor: String; let reports: [Record]; let targetX: Double; let targetY: Double; let targetPID: Int32?; let legacy: Bool? }
+    struct File: Decodable { let descriptor: String; let reports: [Record]; let targetX: Double; let targetY: Double; let targetPID: Int32?; let legacy: Bool?; let cursorAway: Bool? }
     private let file: File
     private let descriptor: HIDTouchDescriptor
     private var engine: GestureEngine
@@ -21,6 +21,9 @@ final class ReplayInput {
     private var failure: String?
     private var originalCursor: CGPoint?
     private var targetHitPID: Int32?
+    private var replayCursorStart: CGPoint?
+    private var visibleCursorMaxDistance = 0.0
+    private var hiddenSamples = 0
     private var diagnostic: TouchDiagnostic?
     private var timers: [DispatchSourceTimer] = []
     private var late = 0.0
@@ -65,10 +68,11 @@ final class ReplayInput {
                 writeResult(status: "failed"); NSApp.terminate(nil); return
             }
             originalCursor = CGEvent(source: nil)?.location
-            guard CGWarpMouseCursorPosition(CGPoint(x: file.targetX, y: file.targetY)) == .success else {
+            guard CGWarpMouseCursorPosition((file.cursorAway == true ? CGPoint(x: 10, y: 10) : CGPoint(x: file.targetX, y: file.targetY))) == .success else {
                 failure = "cursorWarpFailed"; writeResult(status: "failed"); NSApp.terminate(nil); return
             }
         }
+        replayCursorStart = CGEvent(source: nil)?.location
         writeResult(status: "running")
         let first = file.reports[0].time
         startWall = ProcessInfo.processInfo.systemUptime + 2
@@ -113,7 +117,12 @@ final class ReplayInput {
             }
         }
         for event in events {
-            do { try poster.post(event); posted += 1 }
+            do {
+                try poster.post(event); posted += 1
+                if !poster.isCursorCaptured, let start = replayCursorStart, let point = CGEvent(source: nil)?.location {
+                    visibleCursorMaxDistance = max(visibleCursorMaxDistance, hypot(point.x - start.x, point.y - start.y))
+                } else { hiddenSamples += 1 }
+            }
             catch {
                 failure = String(describing: error)
                 fputs("Replay posting failed: \(error)\n", stderr)
@@ -126,13 +135,19 @@ final class ReplayInput {
         var result: [String: Any] = ["status": status, "accessibility": EventPoster.accessibilityGranted, "posted": posted]
         if let failure { result["error"] = failure }
         if let targetHitPID { result["targetHitPID"] = targetHitPID }
+        if let start = replayCursorStart, let point = CGEvent(source: nil)?.location {
+            result["cursorStart"] = [start.x, start.y]
+            result["cursorCurrent"] = [point.x, point.y]
+            result["visibleCursorMaxDistance"] = visibleCursorMaxDistance
+            result["hiddenSamples"] = hiddenSamples
+        }
         result["lateMs"] = (late * 10000).rounded() / 10
         if let data = try? JSONSerialization.data(withJSONObject: result, options: [.prettyPrinted, .sortedKeys]) { try? data.write(to: resultURL, options: .atomic) }
     }
     func stop() {
         ticker?.stop(); ticker = nil
         if failure == nil { post(engine.cancel()) }
-        if let originalCursor { CGWarpMouseCursorPosition(originalCursor) }
         writeResult(status: failure == nil ? "complete" : "failed")
+        if let originalCursor { CGWarpMouseCursorPosition(originalCursor) }
     }
 }
