@@ -22,6 +22,8 @@ final class ReplayInput {
     private var originalCursor: CGPoint?
     private var targetHitPID: Int32?
     private var diagnostic: TouchDiagnostic?
+    private var timers: [DispatchSourceTimer] = []
+    private var late = 0.0
     init(path: String, tracePath: String? = nil) throws {
         resultURL = URL(fileURLWithPath: path + ".result.json")
         file = try JSONDecoder().decode(File.self, from: Data(contentsOf: URL(fileURLWithPath: path)))
@@ -34,9 +36,8 @@ final class ReplayInput {
         }), let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else { throw HIDDescriptorError.invalid }
         bounds = CGDisplayBounds(id.uint32Value)
         var settings = GestureSettings()
-        settings.displayWidthPoints = bounds.width; settings.displayHeightPoints = bounds.height
         let size = CGDisplayScreenSize(id.uint32Value)
-        if size.width > 0 && size.height > 0 { settings.displayWidthMM = size.width; settings.displayHeightMM = size.height }
+        settings.setDisplay(widthPoints: bounds.width, heightPoints: bounds.height, reportedWidthMM: size.width, reportedHeightMM: size.height)
         let trace = try tracePath.map { try TouchDiagnostic(path: $0) }
         diagnostic = trace
         engine = GestureEngine(settings: settings); poster = EventPoster(displayBounds: bounds, observer: { trace?.posted($0) })
@@ -44,10 +45,20 @@ final class ReplayInput {
     }
     func start() {
         if let expectedPID = file.targetPID {
-            var hit: AXUIElement?
-            let status = AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(file.targetX), Float(file.targetY), &hit)
-            var pid: pid_t = 0
-            if let hit { AXUIElementGetPid(hit, &pid) }
+            func hitTest() -> (AXError, pid_t) {
+                var hit: AXUIElement?, pid: pid_t = 0
+                let status = AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(file.targetX), Float(file.targetY), &hit)
+                if let hit { AXUIElementGetPid(hit, &pid) }
+                return (status, pid)
+            }
+            var (status, pid) = hitTest()
+            if status == .success, pid != expectedPID {
+                // Another app's window covers the target. A browser opened from a
+                // background shell does not always come to the front by itself.
+                NSRunningApplication(processIdentifier: expectedPID)?.activate(options: [.activateAllWindows])
+                Thread.sleep(forTimeInterval: 0.5)
+                (status, pid) = hitTest()
+            }
             targetHitPID = pid
             guard status == .success, pid == expectedPID else {
                 failure = "targetMismatch: expected \(expectedPID), got \(pid), AX \(status.rawValue)"
@@ -61,14 +72,18 @@ final class ReplayInput {
         writeResult(status: "running")
         let first = file.reports[0].time
         startWall = ProcessInfo.processInfo.systemUptime + 2
+        // asyncAfter may run a tenth of its delay late, which plays 0.1 s of reports in one burst.
         for report in file.reports {
-            let delay = max(0, report.time - first) + 2
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.receive(report) }
+            let timer = DispatchSource.makeTimerSource(flags: .strict, queue: .main)
+            timer.schedule(deadline: .now() + max(0, report.time - first) + 2, leeway: .nanoseconds(0))
+            timer.setEventHandler { [weak self] in self?.receive(report) }
+            timer.resume(); timers.append(timer)
         }
         let duration = max(0, file.reports.last!.time - first)
         DispatchQueue.main.asyncAfter(deadline: .now() + duration + 8) { NSApp.terminate(nil) }
     }
     private func receive(_ report: Record) {
+        late = max(late, ProcessInfo.processInfo.systemUptime - startWall - (report.time - file.reports[0].time))
         guard let id = report.bytes.first, let decoded = try? descriptor.decode(reportID: Int(id), payload: Data(report.bytes.dropFirst())) else { return }
         if offset == nil, let point = decoded.contacts.first?.position {
             offset = Point(x: (file.targetX - bounds.minX) / bounds.width - point.x,
@@ -111,6 +126,7 @@ final class ReplayInput {
         var result: [String: Any] = ["status": status, "accessibility": EventPoster.accessibilityGranted, "posted": posted]
         if let failure { result["error"] = failure }
         if let targetHitPID { result["targetHitPID"] = targetHitPID }
+        result["lateMs"] = (late * 10000).rounded() / 10
         if let data = try? JSONSerialization.data(withJSONObject: result, options: [.prettyPrinted, .sortedKeys]) { try? data.write(to: resultURL, options: .atomic) }
     }
     func stop() {

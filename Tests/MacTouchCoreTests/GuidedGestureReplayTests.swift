@@ -97,9 +97,9 @@ final class GuidedGestureReplayTests: XCTestCase {
         for step in 13...120 { events += engine.advance(TouchFrame(time: Double(step) / 60, contacts: [], isTimer: true)) }
         XCTAssertFalse(events.contains { if case .magnify = $0 { return true }; if case .buttonDown = $0 { return true }; return false })
     }
-    func testRecordedTwoFingerTapSessionsDoNotGenerateSpuriousClicks() throws {
+    func testRecordedTwoFingerTapSessionsEachRightClickOnce() throws {
         for events in try replay("two-finger-tap") {
-            XCTAssertFalse(events.contains { if case .buttonDown = $0 { return true }; return false })
+            XCTAssertEqual(events.compactMap { if case let .buttonDown(_, button, _) = $0 { return button }; return nil }, [1])
         }
     }
     func testFlickFromRestCoastsFurtherThanSameDistanceSlowDrag() {

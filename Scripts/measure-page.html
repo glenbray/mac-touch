@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>mac-touch measure</title>
+<style>
+  /* The canvas colour is only visible while the page is pulled past an edge. */
+  html { background: rgb(0, 160, 0); }
+  body { margin: 0; background: #fff; color: #111; font: 16px/1.5 -apple-system, sans-serif; }
+  #top, #bottom { height: 48px; color: #fff; padding: 0 16px; line-height: 48px; }
+  #top { background: rgb(200, 0, 0); }
+  #bottom { background: rgb(0, 0, 200); }
+  #boxes { display: flex; gap: 16px; padding: 16px; height: 260px; box-sizing: border-box; }
+  #tap { flex: 1; background: #dbe7ff; border: 2px solid #5b7bd5; display: flex; align-items: center; justify-content: center; user-select: none; }
+  #side { width: 260px; overflow-y: auto; border: 1px solid #999; }
+  #side div { height: 32px; padding: 0 8px; line-height: 32px; border-bottom: 1px solid #eee; }
+  #wide { flex: 1; overflow-x: auto; border: 1px solid #999; white-space: nowrap; }
+  #wide span { display: inline-block; width: 160px; height: 100%; border-right: 1px solid #eee; text-align: center; }
+  #text { padding: 0 16px; max-width: 1100px; }
+  #rows div { height: 40px; padding: 0 16px; line-height: 40px; border-bottom: 1px solid #ddd; box-sizing: border-box; }
+  #guide { display: none; height: 100vh; box-sizing: border-box; padding: 24px 32px; background: #111; color: #fff; }
+  #guide h1 { font-size: 22px; margin: 0 0 8px; color: #9ad; font-weight: 600; }
+  #guide p { font-size: 34px; line-height: 1.25; margin: 0; }
+  #guide small { display: block; font-size: 20px; color: #bbb; margin-top: 10px; }
+  body.guide > :not(#guide) { display: none; }
+  body.guide #guide { display: block; }
+</style>
+</head>
+<body>
+<div id="top">top of page</div>
+<div id="boxes">
+  <div id="tap">tap target</div>
+  <div id="side"></div>
+  <div id="wide"></div>
+</div>
+<div id="text"></div>
+<div id="rows"></div>
+<div id="bottom">bottom of page</div>
+<div id="guide"><h1 id="guide-title"></h1><p id="guide-text"></p><small id="guide-note"></small></div>
+<script>
+// Test page for Scripts/measure-helium.mjs. It records what the browser receives,
+// so a replayed or real gesture can be judged by its result in the app.
+const fill = (id, count, make) => { const box = document.getElementById(id); for (let i = 1; i <= count; i++) box.appendChild(make(i)); };
+const element = (tag, text) => { const node = document.createElement(tag); node.textContent = text; return node; };
+fill('side', 120, i => element('div', 'side item ' + i));
+fill('wide', 60, i => element('span', 'column ' + i));
+fill('text', 10, i => {
+  const p = element('p', 'Paragraph ' + i + '. Two fingers moving over this text must scroll the page and must not select any of it. ');
+  const a = element('a', 'Link ' + i + ' must not open while scrolling.');
+  a.href = '#link' + i;
+  p.appendChild(a);
+  p.appendChild(document.createTextNode(' One finger held and then dragged across these words must select them.'));
+  return p;
+});
+fill('rows', 400, i => element('div', 'row ' + i));
+
+const mt = window.__mt = { wheel: [], scroll: [], mouse: [], scale: [], counts: {}, blockMenu: false };
+for (const name of ['click', 'dblclick', 'auxclick', 'contextmenu', 'mousedown', 'mouseup', 'selectstart', 'dragstart', 'hashchange', 'keydown']) {
+  addEventListener(name, () => { mt.counts[name] = (mt.counts[name] || 0) + 1; }, true);
+}
+// A guided run counts context menus without leaving one open over the page.
+addEventListener('contextmenu', event => { if (mt.blockMenu) event.preventDefault(); }, true);
+addEventListener('wheel', event => mt.wheel.push([performance.now(), event.deltaX, event.deltaY, event.ctrlKey ? 1 : 0]), { capture: true, passive: true });
+document.addEventListener('scroll', event => {
+  const target = event.target === document ? null : event.target;
+  mt.scroll.push([performance.now(), target ? target.id : 'page', target ? target.scrollLeft : scrollX, target ? target.scrollTop : scrollY]);
+}, { capture: true, passive: true });
+addEventListener('mousemove', event => mt.mouse.push([performance.now(), event.screenX, event.screenY, event.clientX, event.clientY]), true);
+visualViewport.addEventListener('resize', () => mt.scale.push([performance.now(), visualViewport.scale]));
+mt.reset = () => { mt.wheel = []; mt.scroll = []; mt.mouse = []; mt.scale = []; mt.counts = {}; getSelection().removeAllRanges(); };
+mt.dump = () => ({
+  now: performance.now(), scrollX, scrollY, scale: visualViewport.scale, selection: String(getSelection()).length,
+  sideTop: document.getElementById('side').scrollTop, wideLeft: document.getElementById('wide').scrollLeft,
+  hash: location.hash, counts: mt.counts, wheel: mt.wheel, scroll: mt.scroll, mouse: mt.mouse, scaleLog: mt.scale,
+});
+mt.rect = selector => { const r = document.querySelector(selector).getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; };
+mt.guide = (title, text, note) => {
+  document.body.classList.add('guide');
+  document.getElementById('guide-title').textContent = title;
+  document.getElementById('guide-text').textContent = text;
+  document.getElementById('guide-note').textContent = note || '';
+};
+if (new URLSearchParams(location.search).has('guide')) mt.guide('mac-touch check', 'Starting', '');
+</script>
+</body>
+</html>

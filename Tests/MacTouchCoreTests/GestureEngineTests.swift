@@ -20,12 +20,12 @@ final class GestureEngineTests: XCTestCase {
         _ = engine.advance(frame(0.2, nearby))
         XCTAssertEqual(engine.advance(frame(0.3)), [.move(a), .buttonDown(a, button: 0, clickCount: 2), .buttonUp(a, button: 0, clickCount: 2)])
     }
-    func testMoveBeforeGraceStartsAndReleasesDragOnLift() {
+    func testFlickLiftedBeforeGraceDoesNotPressTheButton() {
         var engine = GestureEngine()
         let b = Point(x: 0.5, y: 0.3)
         _ = engine.advance(frame(0, a))
         XCTAssertEqual(engine.advance(frame(0.1, b)), [])
-        XCTAssertEqual(engine.advance(frame(0.15)), [.move(a), .buttonDown(a, button: 0, clickCount: 1), .move(b), .buttonUp(b, button: 0, clickCount: 1)])
+        XCTAssertEqual(engine.advance(frame(0.15)), [])
     }
     func testDragAndCancellationAlwaysReleaseButton() {
         var engine = GestureEngine()
@@ -33,7 +33,8 @@ final class GestureEngineTests: XCTestCase {
         _ = engine.advance(frame(0, a))
         XCTAssertEqual(engine.advance(frame(0.1, b)), [])
         XCTAssertEqual(engine.advance(frame(0.11, b)), [])
-        XCTAssertEqual(engine.advance(TouchFrame(time: 0.18, contacts: [Contact(id: 0, position: b)], isTimer: true)), [.move(a), .buttonDown(a, button: 0, clickCount: 1), .move(b)])
+        XCTAssertEqual(engine.advance(TouchFrame(time: 0.44, contacts: [Contact(id: 0, position: b)], isTimer: true)), [])
+        XCTAssertEqual(engine.advance(TouchFrame(time: 0.45, contacts: [Contact(id: 0, position: b)], isTimer: true)), [.move(a), .buttonDown(a, button: 0, clickCount: 1), .move(b)])
         XCTAssertEqual(engine.cancel(), [.buttonUp(b, button: 0, clickCount: 1)])
         XCTAssertEqual(engine.cancel(), [])
     }
@@ -60,10 +61,10 @@ final class GestureEngineTests: XCTestCase {
     func testPalmCancelsAndSuppressesUntilAllLift() {
         var engine = GestureEngine()
         let b = Point(x: 0.5, y: 0.3)
-        _ = engine.advance(frame(0, a)); _ = engine.advance(frame(0.1, b)); _ = engine.advance(frame(0.19, b))
-        XCTAssertEqual(engine.advance(TouchFrame(time: 0.2, contacts: [Contact(id: 0, position: b, isPalm: true)])), [.buttonUp(b, button: 0, clickCount: 1)])
-        XCTAssertEqual(engine.advance(frame(0.3, b)), [])
-        XCTAssertEqual(engine.advance(frame(0.4)), [])
+        _ = engine.advance(frame(0, a)); _ = engine.advance(frame(0.1, b)); _ = engine.advance(frame(0.46, b))
+        XCTAssertEqual(engine.advance(TouchFrame(time: 0.47, contacts: [Contact(id: 0, position: b, isPalm: true)])), [.buttonUp(b, button: 0, clickCount: 1)])
+        XCTAssertEqual(engine.advance(frame(0.5, b)), [])
+        XCTAssertEqual(engine.advance(frame(0.6)), [])
     }
     func testPinchDoesNotAlsoScroll() {
         var pinch = GestureEngine()

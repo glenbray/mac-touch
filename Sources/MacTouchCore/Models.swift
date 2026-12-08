@@ -51,12 +51,12 @@ public struct GestureSettings: Codable {
     public var doubleTapInterval = 0.4
     public var longPressDuration = 0.6
     public var movementTolerance = 2.0
-    public var secondFingerGracePeriod = 0.18
+    public var secondFingerGracePeriod = 0.45
     public var doubleTapDistance = 5.0
     public var twoFingerTapMaximumDuration = 0.3
     public var scrollThreshold = 1.5
     public var pinchThreshold = 4.5
-    public var momentumDecay = 3.6
+    public var momentumDecay = 2.002
     public var momentumMinimumSpeed = 10.0
     public var momentumStartSpeed = 150.0
     public var momentumReleaseWindow = 0.08
@@ -92,6 +92,15 @@ public struct GestureSettings: Codable {
         displayHeightMM = try values.decodeIfPresent(Double.self, forKey: .displayHeightMM) ?? displayHeightMM
         displayWidthPoints = try values.decodeIfPresent(Double.self, forKey: .displayWidthPoints) ?? displayWidthPoints
         displayHeightPoints = try values.decodeIfPresent(Double.self, forKey: .displayHeightPoints) ?? displayHeightPoints
+    }
+    /// Sets the display geometry. macOS reports a display with no size in its
+    /// EDID at 72 dpi. That is a placeholder, so the measured size already in
+    /// these settings stays in use for such a display.
+    public mutating func setDisplay(widthPoints: Double, heightPoints: Double, reportedWidthMM: Double, reportedHeightMM: Double) {
+        displayWidthPoints = widthPoints; displayHeightPoints = heightPoints
+        let placeholder = abs(reportedWidthMM - widthPoints * 25.4 / 72) < 1 && abs(reportedHeightMM - heightPoints * 25.4 / 72) < 1
+        guard reportedWidthMM > 0, reportedHeightMM > 0, !placeholder else { return }
+        displayWidthMM = reportedWidthMM; displayHeightMM = reportedHeightMM
     }
 }
 

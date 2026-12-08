@@ -47,6 +47,8 @@ final class TouchDiagnostic {
         let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0); self.source = source
         CFRunLoopAddSource(CFRunLoopGetCurrent(), source, .commonModes)
         CGEvent.tapEnable(tap: tap, enable: true)
+        // One wall-clock reading lets a trace be lined up with what other programs logged.
+        write(["kind": "clock", "uptime": ProcessInfo.processInfo.systemUptime, "wall": Date().timeIntervalSince1970])
     }
     func record(_ frame: TouchFrame) {
         write(["kind": "touch", "uptime": ProcessInfo.processInfo.systemUptime,
@@ -58,7 +60,9 @@ final class TouchDiagnostic {
                "type": event.type.rawValue, "x": event.location.x, "y": event.location.y,
                "cursorX": current.x, "cursorY": current.y,
                "phase": event.getIntegerValueField(.scrollWheelEventScrollPhase),
-               "momentumPhase": event.getIntegerValueField(.scrollWheelEventMomentumPhase)])
+               "momentumPhase": event.getIntegerValueField(.scrollWheelEventMomentumPhase),
+               "deltaX": event.getIntegerValueField(.scrollWheelEventPointDeltaAxis2),
+               "deltaY": event.getIntegerValueField(.scrollWheelEventPointDeltaAxis1)])
     }
     func report(id: Int, data: Data, time: Double) {
         write(["kind": "hid-report", "uptime": ProcessInfo.processInfo.systemUptime,
