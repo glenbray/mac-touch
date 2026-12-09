@@ -133,7 +133,7 @@ struct PanelScroll {
                 // An uneven pair needs more evidence: a frozen contact can jitter
                 // against a moving swipe and must not turn it into a pinch.
                 let separation = abs(distanceNow - previousDistance)
-                let balanced = da >= 0.1 && db >= 0.1 && small >= big * 0.35 && separation >= 0.2
+                let balanced = da >= 0.1 && db >= 0.1 && small >= big * 0.2 && separation >= 0.2
                 let uneven = da >= 1 && db >= 1 && small >= big * 0.08 && separation >= 3
                 let pinch = (balanced || uneven) && dot(a, b) < -0.5 * da * db
                 pinchConfirmations = pinch ? pinchConfirmations + 1 : 0
