@@ -133,4 +133,49 @@ final class PanelLifecycleTests: XCTestCase {
         XCTAssertTrue(events.contains { if case .scrollEnd = $0 { return true }; if case .momentumEnd = $0 { return true }; return false })
         XCTAssertFalse(panel.tracking)
     }
+    // Captain's finger check: a two-finger drag released while zoomed in kept moving the window.
+    private func fastDragThenLift(_ panel: inout PanelScroll, start: Double) -> [GestureEvent] {
+        var events: [GestureEvent] = []
+        for step in 0...20 {
+            let time = start + Double(step) / 100
+            let y = 0.7 - Double(step) * 0.01
+            let contacts = [Contact(id: 0, position: Point(x: 0.4, y: y)), Contact(id: 1, position: Point(x: 0.5, y: y))]
+            events += panel.advance(TouchFrame(time: time, contacts: contacts, lifts: []))
+            events += panel.advance(TouchFrame(time: time + 0.0001, contacts: contacts, isTimer: true))
+        }
+        events += panel.advance(TouchFrame(time: start + 0.21, contacts: [], lifts: []))
+        for step in 22...150 { events += panel.advance(TouchFrame(time: start + Double(step) / 100, contacts: [], isTimer: true)) }
+        return events
+    }
+    private func zoomIn(_ panel: inout PanelScroll) {
+        for step in 0...12 {
+            let delta = Double(step) * 0.005
+            let contacts = [Contact(id: 0, position: Point(x: 0.4 - delta, y: 0.5)), Contact(id: 1, position: Point(x: 0.5 + delta, y: 0.5))]
+            _ = panel.advance(TouchFrame(time: Double(step) * 0.01, contacts: contacts, lifts: []))
+        }
+        for step in 0...20 {
+            let time = 0.13 + Double(step) * 0.01
+            _ = panel.advance(TouchFrame(time: time, contacts: [], lifts: []))
+            _ = panel.advance(TouchFrame(time: time + 0.001, contacts: [], isTimer: true))
+        }
+    }
+    func testTwoFingerDragReleasedWhileZoomedInDoesNotCoast() {
+        var panel = PanelScroll(settings: GestureSettings())
+        zoomIn(&panel)
+        let events = fastDragThenLift(&panel, start: 1)
+        XCTAssertTrue(events.contains { if case .scroll = $0 { return true }; return false }, "the drag itself still scrolls")
+        XCTAssertFalse(events.contains { if case .momentum = $0 { return true }; return false })
+        XCTAssertFalse(panel.engaged)
+    }
+    func testTwoFingerDragReleasedWhenNotZoomedStillCoasts() {
+        var panel = PanelScroll(settings: GestureSettings())
+        let events = fastDragThenLift(&panel, start: 1)
+        XCTAssertTrue(events.contains { if case .momentum = $0 { return true }; return false })
+    }
+    func testCoastReturnsAfterZoomIsLongAgo() {
+        var panel = PanelScroll(settings: GestureSettings())
+        zoomIn(&panel)
+        let events = fastDragThenLift(&panel, start: 200)
+        XCTAssertTrue(events.contains { if case .momentum = $0 { return true }; return false })
+    }
 }

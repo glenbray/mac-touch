@@ -35,6 +35,13 @@ struct PanelScroll {
     private var velocity = Point(x: 0, y: 0)
     private var travel = TravelHistory()
     private var coast: MomentumScroll?
+    /// Net pinch zoom so far (sum of magnification steps) and when it last changed.
+    /// While zoomed in, a two-finger drag stops when the fingers lift instead of coasting.
+    private var zoomNet = 0.0
+    private var lastZoomTime = -Double.infinity
+    private static let zoomedMinimumNet = 0.1
+    private static let zoomMemory = 60.0
+    private func isZoomedIn(at time: Double) -> Bool { zoomNet >= Self.zoomedMinimumNet && time - lastZoomTime <= Self.zoomMemory }
     private var lastTick: Double?
     private var outputStarted = false
     private var finalizing = false
@@ -169,7 +176,12 @@ struct PanelScroll {
                 }
                 if decision == .pinch {
                     let last = previousDistance
-                    if last > 0 && distanceNow != last { events.append(.magnify((distanceNow - last) / last)) }
+                    if last > 0 && distanceNow != last {
+                        let step = (distanceNow - last) / last
+                        events.append(.magnify(step))
+                        if frame.time - lastZoomTime > Self.zoomMemory { zoomNet = 0 }
+                        zoomNet += step; lastZoomTime = frame.time
+                    }
                     previousDistance = distanceNow
                 }
                 if decision == .scroll {
@@ -229,7 +241,7 @@ struct PanelScroll {
         } else if finalizing && !tracking {
             finalizing = false
             let speed = hypot(velocity.x * settings.displayWidthPoints, velocity.y * settings.displayHeightPoints)
-            if speed >= settings.momentumStartSpeed {
+            if speed >= settings.momentumStartSpeed && !isZoomedIn(at: time) {
                 // The native trackpad's first momentum samples commonly exceed
                 // the final contact samples. Increase glide with swipe speed.
                 let gain = 1 + min(3, max(0, (speed - settings.momentumStartSpeed) / 350))
