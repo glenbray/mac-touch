@@ -267,7 +267,8 @@ public struct GestureEngine {
                             pairTime = frame.time
                         }
                     }
-                case .pinch: if pairDistance > 0 && scale != 0 { events.append(.magnify(scale / pairDistance)) }
+                case .pinch:
+                    if pairDistance > 0 && scale != 0 { events.append(.magnify(scale / pairDistance)); panel.noteZoom(step: scale / pairDistance, at: frame.time) }
                 }
                 last = center; pairDistance = distance
             }
@@ -308,7 +309,7 @@ public struct GestureEngine {
     }
     private mutating func beginMomentum(at time: Double) {
         defer { pendingMomentum = false; interruptedVelocity = nil }
-        guard pendingMomentum, time - pairTime <= settings.momentumReleaseWindow,
+        guard pendingMomentum, !panel.isZoomedIn(at: time), time - pairTime <= settings.momentumReleaseWindow,
               hypot(scrollVelocity.x * settings.displayWidthPoints, scrollVelocity.y * settings.displayHeightPoints) >= settings.momentumStartSpeed else { return }
         var velocity = scrollVelocity
         if let previous = interruptedVelocity, previous.x * velocity.x + previous.y * velocity.y > 0 {

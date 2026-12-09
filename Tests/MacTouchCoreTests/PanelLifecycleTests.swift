@@ -133,7 +133,6 @@ final class PanelLifecycleTests: XCTestCase {
         XCTAssertTrue(events.contains { if case .scrollEnd = $0 { return true }; if case .momentumEnd = $0 { return true }; return false })
         XCTAssertFalse(panel.tracking)
     }
-    // Captain's finger check: a two-finger drag released while zoomed in kept moving the window.
     private func fastDragThenLift(_ panel: inout PanelScroll, start: Double) -> [GestureEvent] {
         var events: [GestureEvent] = []
         for step in 0...20 {
@@ -177,5 +176,43 @@ final class PanelLifecycleTests: XCTestCase {
         zoomIn(&panel)
         let events = fastDragThenLift(&panel, start: 200)
         XCTAssertTrue(events.contains { if case .momentum = $0 { return true }; return false })
+    }
+    func testZoomSurvivesACancelledGesture() {
+        var panel = PanelScroll(settings: GestureSettings())
+        zoomIn(&panel)
+        _ = panel.cancel()
+        let events = fastDragThenLift(&panel, start: 1)
+        XCTAssertFalse(events.contains { if case .momentum = $0 { return true }; return false })
+    }
+    func testSqueezingAnUnzoomedViewDoesNotHideALaterZoomIn() {
+        var panel = PanelScroll(settings: GestureSettings())
+        for _ in 0..<5 { panel.noteZoom(step: -0.5, at: 0) }
+        zoomIn(&panel)
+        let events = fastDragThenLift(&panel, start: 1)
+        XCTAssertFalse(events.contains { if case .momentum = $0 { return true }; return false })
+    }
+    func testFingerLandingAfterAZoomedReleaseStopsTheRemainingScroll() {
+        var panel = PanelScroll(settings: GestureSettings())
+        zoomIn(&panel)
+        for step in 0...20 {
+            let time = 1 + Double(step) / 100
+            let y = 0.7 - Double(step) * 0.01
+            let contacts = [Contact(id: 0, position: Point(x: 0.4, y: y)), Contact(id: 1, position: Point(x: 0.5, y: y))]
+            _ = panel.advance(TouchFrame(time: time, contacts: contacts, lifts: []))
+            _ = panel.advance(TouchFrame(time: time + 0.0001, contacts: contacts, isTimer: true))
+        }
+        // The lift report reveals travel the panel had not shown while the fingers were down.
+        var time = 1.21
+        let lifted = [Contact(id: 0, position: Point(x: 0.4, y: 0.1)), Contact(id: 1, position: Point(x: 0.5, y: 0.45))]
+        _ = panel.advance(TouchFrame(time: time, contacts: [], lifts: lifted))
+        while panel.tracking {
+            time += 0.005
+            _ = panel.advance(TouchFrame(time: time, contacts: [], isTimer: true))
+        }
+        XCTAssertTrue(panel.engaged, "travel is still waiting to be sent when the finger lands")
+        let touch = [Contact(id: 0, position: Point(x: 0.4, y: 0.5))]
+        var events = panel.advance(TouchFrame(time: time + 0.001, contacts: touch, lifts: []))
+        for step in 1...50 { events += panel.advance(TouchFrame(time: time + 0.001 + Double(step) / 100, contacts: touch, isTimer: true)) }
+        XCTAssertFalse(events.contains { if case .scroll = $0 { return true }; return false })
     }
 }

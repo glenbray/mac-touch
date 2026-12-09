@@ -35,13 +35,20 @@ struct PanelScroll {
     private var velocity = Point(x: 0, y: 0)
     private var travel = TravelHistory()
     private var coast: MomentumScroll?
-    /// Net pinch zoom so far (sum of magnification steps) and when it last changed.
-    /// While zoomed in, a two-finger drag stops when the fingers lift instead of coasting.
-    private var zoomNet = 0.0
+    /// The macOS zoom level is invisible to this app, so it is estimated from the pinches it posted:
+    /// the product of their scale steps, floored at 1 because a squeeze cannot unzoom past the
+    /// unzoomed view and must not hide a later zoom-in. A zoomed view's pan must stop on release;
+    /// the estimate lapses after `zoomMemory` seconds without a pinch because nothing else tells it
+    /// the view was reset.
+    private var zoomScale = 1.0
     private var lastZoomTime = -Double.infinity
-    private static let zoomedMinimumNet = 0.1
+    private static let zoomedMinimumScale = 1.1
     private static let zoomMemory = 60.0
-    private func isZoomedIn(at time: Double) -> Bool { zoomNet >= Self.zoomedMinimumNet && time - lastZoomTime <= Self.zoomMemory }
+    mutating func noteZoom(step: Double, at time: Double) {
+        if time - lastZoomTime > Self.zoomMemory { zoomScale = 1 }
+        zoomScale = max(1, zoomScale * (1 + step)); lastZoomTime = time
+    }
+    func isZoomedIn(at time: Double) -> Bool { zoomScale >= Self.zoomedMinimumScale && time - lastZoomTime <= Self.zoomMemory }
     private var lastTick: Double?
     private var outputStarted = false
     private var finalizing = false
@@ -70,6 +77,12 @@ struct PanelScroll {
         if coast != nil && !frame.contacts.isEmpty {
             coast = nil; caught = true
             if outputStarted { outputStarted = false; events.append(.momentumEnd) }
+        }
+        // Zoomed releases launch no coast, so a finger landing during the final drain has nothing
+        // to stop; end the scroll here instead of letting it move the view under the finger.
+        if !tracking && !frame.contacts.isEmpty && isZoomedIn(at: frame.time) && (finalizing || pendingOutput) {
+            unsent = Point(x: 0, y: 0); finalizing = false; caught = true
+            if outputStarted { outputStarted = false; events.append(.scrollEnd) }
         }
         if !tracking && frame.contacts.count == 2 {
             tracking = true; finalizing = false; pairStart = frame.time; lastActivity = frame.time; firstTouch = landed ?? frame.time
@@ -178,9 +191,7 @@ struct PanelScroll {
                     let last = previousDistance
                     if last > 0 && distanceNow != last {
                         let step = (distanceNow - last) / last
-                        events.append(.magnify(step))
-                        if frame.time - lastZoomTime > Self.zoomMemory { zoomNet = 0 }
-                        zoomNet += step; lastZoomTime = frame.time
+                        events.append(.magnify(step)); noteZoom(step: step, at: frame.time)
                     }
                     previousDistance = distanceNow
                 }
@@ -274,7 +285,10 @@ struct PanelScroll {
     }
     mutating func cancel() -> [GestureEvent] {
         let events: [GestureEvent] = outputStarted ? [.scrollEnd] : (decision == .pinch && tracking ? [.gestureEnd] : [])
+        // A palm or third finger cancels the gesture, not the view's zoom.
+        let zoom = (zoomScale, lastZoomTime)
         self = PanelScroll(settings: settings)
+        (zoomScale, lastZoomTime) = zoom
         return events
     }
 }
