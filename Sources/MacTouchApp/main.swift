@@ -22,6 +22,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var engine = GestureEngine()
     var poster: EventPoster?
     var nativeMouseFilter: NativeMouseFilter?
+    var zoomObserver: ZoomObserver?
     var diagnostic: TouchDiagnostic?
     var guidedCapture: GuidedCapture?
     var guidedReconnectTimer: Timer?
@@ -240,7 +241,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let millimeters = CGDisplayScreenSize(number), bounds = CGDisplayBounds(number)
             settings.setDisplay(widthPoints: bounds.width, heightPoints: bounds.height, reportedWidthMM: millimeters.width, reportedHeightMM: millimeters.height)
             settings.doubleTapInterval = max(NSEvent.doubleClickInterval, 0.4)
+            let zoom = engine.zoom
             engine = GestureEngine(settings: settings)
+            engine.zoom = zoom
+            let observer = ZoomObserver { [weak self] input, window in self?.engine.zoom.note(input, window: window) }
+            try observer.start(); zoomObserver = observer
             let trace = diagnostic
             poster = EventPoster(displayBounds: CGDisplayBounds(number), observer: { trace?.posted($0) })
             let key = "calibration-\(profile.vendorID)-\(profile.productID)-\(displayIdentity(number))"
@@ -254,7 +259,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.process(TouchFrame(time: time, contacts: self.previousContacts, isTimer: true))
             }
         } catch {
-            source.stop(); nativeMouseFilter?.stop(); nativeMouseFilter = nil; poster = nil; enabled = false
+            source.stop(); nativeMouseFilter?.stop(); nativeMouseFilter = nil; zoomObserver?.stop(); zoomObserver = nil; poster = nil; enabled = false
             status.button?.title = "Touch: waiting for device"
             if case LiveTouchError.notFound = error { devicePresent = false; automaticStartAttempted = false; updateStartup(); return }
             if !automatic { message("Could not start touch input: \(error)") }
@@ -267,6 +272,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         displayTicker?.stop(); displayTicker = nil
         for event in engine.cancel() { try? poster?.post(event) }
         source.stop(deviceDisconnected: deviceDisconnected); nativeMouseFilter?.stop(); nativeMouseFilter = nil
+        zoomObserver?.stop(); zoomObserver = nil
         poster = nil; enabled = false; previousContacts = []
         returnGeneration += 1; pointerAnchor = nil
         status.button?.title = "Touch"
@@ -322,7 +328,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         diagnostic?.transition(time: frame.time, before: before, after: engine.diagnosticState)
         for event in events {
             switch event {
-            case .move, .gestureLocation: break
+            case .move: break
+            case .gestureLocation(let point):
+                if let bounds = poster?.displayBounds {
+                    engine.zoom.window = WindowLookup.window(at: CGPoint(x: bounds.minX + point.x * bounds.width, y: bounds.minY + point.y * bounds.height))
+                    engine.zoom.screenZoomed = ScreenZoom.isZoomedIn
+                }
             case .buttonDown(_, let button, let count):
                 view?.label = button == 1 ? "Right-click" : (count > 1 ? "Double-click / drag" : "Click / drag")
             case .buttonUp: break

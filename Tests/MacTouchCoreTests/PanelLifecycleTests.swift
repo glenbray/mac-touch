@@ -171,11 +171,44 @@ final class PanelLifecycleTests: XCTestCase {
         let events = fastDragThenLift(&panel, start: 1)
         XCTAssertTrue(events.contains { if case .momentum = $0 { return true }; return false })
     }
-    func testCoastReturnsAfterZoomIsLongAgo() {
+    // Intent of the next four: zoom is tracked per window from touch, trackpad and keyboard input,
+    // with no time limit, so other windows and a reset view coast as usual.
+    private func coasts(_ events: [GestureEvent]) -> Bool {
+        events.contains { if case .momentum = $0 { return true }; return false }
+    }
+    func testZoomedWindowStillDoesNotCoastMinutesLater() {
         var panel = PanelScroll(settings: GestureSettings())
         zoomIn(&panel)
-        let events = fastDragThenLift(&panel, start: 200)
-        XCTAssertTrue(events.contains { if case .momentum = $0 { return true }; return false })
+        XCTAssertFalse(coasts(fastDragThenLift(&panel, start: 200)))
+    }
+    func testAnotherWindowCoastsAndTheZoomedOneStaysStill() {
+        var panel = PanelScroll(settings: GestureSettings())
+        panel.zoom.window = 41
+        zoomIn(&panel)
+        panel.zoom.window = 42
+        XCTAssertTrue(coasts(fastDragThenLift(&panel, start: 1)))
+        panel.zoom.window = 41
+        XCTAssertFalse(coasts(fastDragThenLift(&panel, start: 10)))
+    }
+    func testZoomFromKeyboardOrTrackpadStopsTheCoast() {
+        for input in [ZoomInput.zoomIn, .magnify(0.3)] {
+            var panel = PanelScroll(settings: GestureSettings())
+            panel.zoom.note(input, window: 0)
+            XCTAssertFalse(coasts(fastDragThenLift(&panel, start: 1)), "\(input)")
+        }
+    }
+    func testResettingOrZoomingBackOutRestoresTheCoast() {
+        for input in [ZoomInput.actualSize, .zoomOut, .magnify(-0.5)] {
+            var panel = PanelScroll(settings: GestureSettings())
+            panel.zoom.note(.zoomIn, window: 0)
+            panel.zoom.note(input, window: 0)
+            XCTAssertTrue(coasts(fastDragThenLift(&panel, start: 1)), "\(input)")
+        }
+    }
+    func testMacOSScreenZoomStopsTheCoast() {
+        var panel = PanelScroll(settings: GestureSettings())
+        panel.zoom.screenZoomed = true
+        XCTAssertFalse(coasts(fastDragThenLift(&panel, start: 1)))
     }
     func testZoomSurvivesACancelledGesture() {
         var panel = PanelScroll(settings: GestureSettings())
@@ -186,7 +219,7 @@ final class PanelLifecycleTests: XCTestCase {
     }
     func testSqueezingAnUnzoomedViewDoesNotHideALaterZoomIn() {
         var panel = PanelScroll(settings: GestureSettings())
-        for _ in 0..<5 { panel.noteZoom(step: -0.5, at: 0) }
+        for _ in 0..<5 { panel.zoom.note(.magnify(-0.5), window: 0) }
         zoomIn(&panel)
         let events = fastDragThenLift(&panel, start: 1)
         XCTAssertFalse(events.contains { if case .momentum = $0 { return true }; return false })
