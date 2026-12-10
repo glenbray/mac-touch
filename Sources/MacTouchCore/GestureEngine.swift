@@ -34,6 +34,12 @@ public struct GestureEngine {
     var threeProbe: ThreeContactProbe?
     var bypassThreeProbe = false
     var panel: PanelScroll
+    /// Per-window zoom. Set its `window` when a `.gestureLocation` event names where a two-finger
+    /// gesture starts; a zoomed window's drag does not coast.
+    public var zoom: ZoomState {
+        get { panel.zoom }
+        set { panel.zoom = newValue }
+    }
     private var suppressSingleUntilLift = false
     private var sessionPeak = 0
     private var sessionEmptySince: Double?
@@ -267,7 +273,8 @@ public struct GestureEngine {
                             pairTime = frame.time
                         }
                     }
-                case .pinch: if pairDistance > 0 && scale != 0 { events.append(.magnify(scale / pairDistance)) }
+                case .pinch:
+                    if pairDistance > 0 && scale != 0 { events.append(.magnify(scale / pairDistance)); zoom.note(.magnify(scale / pairDistance), window: zoom.window) }
                 }
                 last = center; pairDistance = distance
             }
@@ -308,7 +315,7 @@ public struct GestureEngine {
     }
     private mutating func beginMomentum(at time: Double) {
         defer { pendingMomentum = false; interruptedVelocity = nil }
-        guard pendingMomentum, time - pairTime <= settings.momentumReleaseWindow,
+        guard pendingMomentum, !zoom.isZoomedIn, time - pairTime <= settings.momentumReleaseWindow,
               hypot(scrollVelocity.x * settings.displayWidthPoints, scrollVelocity.y * settings.displayHeightPoints) >= settings.momentumStartSpeed else { return }
         var velocity = scrollVelocity
         if let previous = interruptedVelocity, previous.x * velocity.x + previous.y * velocity.y > 0 {

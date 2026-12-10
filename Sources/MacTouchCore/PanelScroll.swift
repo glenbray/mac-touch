@@ -35,6 +35,7 @@ struct PanelScroll {
     private var velocity = Point(x: 0, y: 0)
     private var travel = TravelHistory()
     private var coast: MomentumScroll?
+    var zoom = ZoomState()
     private var lastTick: Double?
     private var outputStarted = false
     private var finalizing = false
@@ -63,6 +64,12 @@ struct PanelScroll {
         if coast != nil && !frame.contacts.isEmpty {
             coast = nil; caught = true
             if outputStarted { outputStarted = false; events.append(.momentumEnd) }
+        }
+        // Zoomed releases launch no coast, so a finger landing during the final drain has nothing
+        // to stop; end the scroll here instead of letting it move the view under the finger.
+        if !tracking && !frame.contacts.isEmpty && zoom.isZoomedIn && (finalizing || pendingOutput) {
+            unsent = Point(x: 0, y: 0); finalizing = false; caught = true
+            if outputStarted { outputStarted = false; events.append(.scrollEnd) }
         }
         if !tracking && frame.contacts.count == 2 {
             tracking = true; finalizing = false; pairStart = frame.time; lastActivity = frame.time; firstTouch = landed ?? frame.time
@@ -169,7 +176,10 @@ struct PanelScroll {
                 }
                 if decision == .pinch {
                     let last = previousDistance
-                    if last > 0 && distanceNow != last { events.append(.magnify((distanceNow - last) / last)) }
+                    if last > 0 && distanceNow != last {
+                        let step = (distanceNow - last) / last
+                        events.append(.magnify(step)); zoom.note(.magnify(step), window: zoom.window)
+                    }
                     previousDistance = distanceNow
                 }
                 if decision == .scroll {
@@ -229,7 +239,7 @@ struct PanelScroll {
         } else if finalizing && !tracking {
             finalizing = false
             let speed = hypot(velocity.x * settings.displayWidthPoints, velocity.y * settings.displayHeightPoints)
-            if speed >= settings.momentumStartSpeed {
+            if speed >= settings.momentumStartSpeed && !zoom.isZoomedIn {
                 // The native trackpad's first momentum samples commonly exceed
                 // the final contact samples. Increase glide with swipe speed.
                 let gain = 1 + min(3, max(0, (speed - settings.momentumStartSpeed) / 350))
@@ -262,7 +272,10 @@ struct PanelScroll {
     }
     mutating func cancel() -> [GestureEvent] {
         let events: [GestureEvent] = outputStarted ? [.scrollEnd] : (decision == .pinch && tracking ? [.gestureEnd] : [])
+        // A palm or third finger cancels the gesture, not the view's zoom.
+        let kept = zoom
         self = PanelScroll(settings: settings)
+        zoom = kept
         return events
     }
 }
