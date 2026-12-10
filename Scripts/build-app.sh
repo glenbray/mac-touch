@@ -21,5 +21,13 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 PLIST
-codesign --force --sign "${MAC_TOUCH_SIGN_IDENTITY:--}" "$app"
+identity="${MAC_TOUCH_SIGN_IDENTITY:-}"
+if [ -z "$identity" ] && security find-identity -v -p codesigning | grep -q '"mac-touch dev"'; then
+  identity="mac-touch dev"
+fi
+if [ -z "$identity" ]; then
+  identity="-"
+  echo "warning: ad-hoc signing, so macOS permissions must be granted again after every rebuild. To keep them, create a local code-signing identity named 'mac-touch dev' (see README, Build and use)." >&2
+fi
+codesign --force --identifier org.mactouch.app --sign "$identity" "$app"
 echo "Built $app"
