@@ -30,6 +30,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var filterGeneration = 0
     var displayTicker: DisplayTicker?
     var startupTimer: Timer?
+    let permissionFlow = PermissionFlow()
+    var permissionGuideOffered = false
+    var permissionsGranted: Bool { PermissionProbe.snapshot.allGranted }
+    func guidePermissions(then proceed: (() -> Void)? = nil, onCancel: (() -> Void)? = nil) {
+        permissionFlow.start(completion: proceed, onCancel: onCancel)
+    }
     var toggleItem: NSMenuItem?
     var previousContacts: [Contact] = []
     var lastFrameTime = 0.0
@@ -84,23 +90,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             else { self.fail(error) }
         }
         if CommandLine.arguments.count == 3, ["--diagnose-touch", "--diagnose-touch-until-quit"].contains(CommandLine.arguments[1]) {
-            do { diagnostic = try TouchDiagnostic(path: CommandLine.arguments[2]) }
-            catch { fputs("Could not start diagnostic: \(error)\n", stderr); NSApp.terminate(nil); return }
-            enable()
-            if !enabled { NSApp.terminate(nil); return }
-            if CommandLine.arguments[1] == "--diagnose-touch" { DispatchQueue.main.asyncAfter(deadline: .now() + 20) { NSApp.terminate(nil) } }
+            let begin = { [weak self] in
+                guard let self else { return }
+                do { self.diagnostic = try TouchDiagnostic(path: CommandLine.arguments[2]) }
+                catch { fputs("Could not start diagnostic: \(error)\n", stderr); NSApp.terminate(nil); return }
+                self.enable()
+                if !self.enabled { NSApp.terminate(nil); return }
+                if CommandLine.arguments[1] == "--diagnose-touch" { DispatchQueue.main.asyncAfter(deadline: .now() + 20) { NSApp.terminate(nil) } }
+            }
+            if permissionsGranted { begin() } else { guidePermissions(then: begin, onCancel: { NSApp.terminate(nil) }) }
             return
         }
         if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--guided-touch" {
-            do { diagnostic = try TouchDiagnostic(path: CommandLine.arguments[2]) }
-            catch { fputs("Could not start guided diagnostic: \(error)\n", stderr); NSApp.terminate(nil); return }
-            enable()
-            guard enabled, let screen = targetScreen(), let diagnostic else { NSApp.terminate(nil); return }
-            let capture = GuidedCapture(screen: screen, diagnostic: diagnostic)
-            guidedCapture = capture; capture.start()
-            guidedReconnectTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-                guard let self, !self.enabled else { return }
-                self.startTouch(automatic: true)
+            let begin = { [weak self] in
+                guard let self else { return }
+                do { self.diagnostic = try TouchDiagnostic(path: CommandLine.arguments[2]) }
+                catch { fputs("Could not start guided diagnostic: \(error)\n", stderr); NSApp.terminate(nil); return }
+                self.enable()
+                guard self.enabled, let screen = self.targetScreen(), let diagnostic = self.diagnostic else { NSApp.terminate(nil); return }
+                let capture = GuidedCapture(screen: screen, diagnostic: diagnostic)
+                self.guidedCapture = capture; capture.start()
+                self.guidedReconnectTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+                    guard let self, !self.enabled else { return }
+                    self.startTouch(automatic: true)
+                }
+            }
+            if permissionsGranted { begin() } else { guidePermissions(then: begin, onCancel: { NSApp.terminate(nil) }) }
+            return
+        }
+        if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--permission-panel-snapshot" {
+            guidePermissions()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+                let ok = self?.permissionFlow.writeSnapshot(to: CommandLine.arguments[2]) ?? false
+                exit(ok ? 0 : 1)
             }
             return
         }
@@ -165,8 +187,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if !enabled { status.button?.title = "Touch Off" }
             return
         }
-        let access = CGPreflightListenEventAccess() && EventPoster.accessibilityGranted
-        if !access { status.button?.title = "Touch: permission needed"; toggleItem?.title = "Turn On / Off — permissions needed"; return }
+        let access = permissionsGranted
+        if !access {
+            status.button?.title = "Touch: permission needed"; toggleItem?.title = "Turn On / Off — permissions needed"
+            if !permissionGuideOffered {
+                permissionGuideOffered = true
+                guidePermissions(then: { [weak self] in self?.automaticStartAttempted = false; self?.updateStartup() })
+            }
+            return
+        }
         toggleItem?.title = "Turn On / Off"
         if !devicePresent {
             let usbPresent = TouchDeviceMonitor.usbPresent(profiles: monitoredProfiles)
@@ -179,7 +208,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func deviceChanged(_ present: Bool) {
         if devicePresent != present { automaticStartAttempted = false }
         devicePresent = present
-        let action = TouchStartupPolicy.deviceAction(present: present, manuallyDisabled: defaults.bool(forKey: "touch-manually-disabled"), permissionsGranted: CGPreflightListenEventAccess() && EventPoster.accessibilityGranted, active: enabled)
+        let action = TouchStartupPolicy.deviceAction(present: present, manuallyDisabled: defaults.bool(forKey: "touch-manually-disabled"), permissionsGranted: permissionsGranted, active: enabled)
         if action == .stop { disable(deviceDisconnected: true) }
         updateStartup()
     }
@@ -203,79 +232,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let named = NSScreen.screens.first(where: { $0.localizedName == "PM1561P" }) { return named }
         let external = NSScreen.screens.filter { screen in screenID(screen).map { CGDisplayIsBuiltin($0) == 0 } ?? false }
         return external.count == 1 ? external[0] : nil
-    }
-    func enable() { startTouch(automatic: false) }
-    func startTouch(automatic: Bool) {
-        guard !enabled else { return }
-        if automatic { automaticStartAttempted = true }
-        guard CGPreflightListenEventAccess() else {
-            status.button?.title = "Touch: permission needed"; toggleItem?.title = "Turn On / Off — permissions needed"
-            if !automatic { _ = CGRequestListenEventAccess(); message("Allow Input Monitoring for mac-touch in System Settings.") }; return
-        }
-        guard EventPoster.accessibilityGranted else {
-            status.button?.title = "Touch: permission needed"; toggleItem?.title = "Turn On / Off — permissions needed"
-            if !automatic { EventPoster.requestAccessibility(); message("Allow Accessibility for mac-touch in System Settings.") }; return
-        }
-        guard let screen = targetScreen(), let number = screenID(screen) else {
-            status.button?.title = "Touch: select display"
-            if !automatic { message("Select the touch display in the Touch Display menu first.") }; return
-        }
-        do {
-            guard let profiles = Bundle.main.resourceURL?.appendingPathComponent("Profiles") else { throw LiveTouchError.notFound }
-            let catalog = try ProfileCatalog(directory: profiles)
-            var selected: DeviceProfile?
-            for candidate in catalog.profiles {
-                do {
-                    guard let executable = Bundle.main.executableURL else { throw LiveTouchError.watchdog }
-                    if candidate.nativeMouseFilter {
-                        let filter = NativeMouseFilter(displayBounds: CGDisplayBounds(number))
-                        try filter.start(); nativeMouseFilter = filter
-                    }
-                    try source.start(profile: candidate, watchdogExecutable: executable); selected = candidate; break
-                } catch LiveTouchError.notFound { nativeMouseFilter?.stop(); nativeMouseFilter = nil; continue }
-                catch { nativeMouseFilter?.stop(); nativeMouseFilter = nil; throw error }
-            }
-            guard let profile = selected else { throw LiveTouchError.notFound }
-            self.profile = profile
-            var settings = profile.gestures
-            let millimeters = CGDisplayScreenSize(number), bounds = CGDisplayBounds(number)
-            settings.setDisplay(widthPoints: bounds.width, heightPoints: bounds.height, reportedWidthMM: millimeters.width, reportedHeightMM: millimeters.height)
-            settings.doubleTapInterval = max(NSEvent.doubleClickInterval, 0.4)
-            let zoom = engine.zoom
-            engine = GestureEngine(settings: settings)
-            engine.zoom = zoom
-            let observer = ZoomObserver { [weak self] input, window in self?.engine.zoom.note(input, window: window) }
-            try observer.start(); zoomObserver = observer
-            let trace = diagnostic
-            poster = EventPoster(displayBounds: CGDisplayBounds(number), observer: { trace?.posted($0) })
-            let key = "calibration-\(profile.vendorID)-\(profile.productID)-\(displayIdentity(number))"
-            let saved = defaults.data(forKey: key).flatMap { try? JSONDecoder().decode(Calibration.self, from: $0) }
-            calibration = saved.flatMap { $0.isPlausible ? $0 : nil } ?? .identity
-            enabled = true; status.button?.title = "Touch ✓"
-            displayTicker = try DisplayTicker(displayID: number) { [weak self] in
-                guard let self, !self.previousContacts.isEmpty || self.engine.hasMomentum else { return }
-                let elapsed = ProcessInfo.processInfo.systemUptime - self.lastWallTime
-                let time = self.lastFrameTime + elapsed
-                self.process(TouchFrame(time: time, contacts: self.previousContacts, isTimer: true))
-            }
-        } catch {
-            source.stop(); nativeMouseFilter?.stop(); nativeMouseFilter = nil; zoomObserver?.stop(); zoomObserver = nil; poster = nil; enabled = false
-            status.button?.title = "Touch: waiting for device"
-            if case LiveTouchError.notFound = error { devicePresent = false; automaticStartAttempted = false; updateStartup(); return }
-            if !automatic { message("Could not start touch input: \(error)") }
-        }
-    }
-    func disable(deviceDisconnected: Bool = false) {
-        calibrationTimer?.invalidate(); calibrationTimer = nil
-        if let calibrationRun { try? calibrationRun.finish(result: "cancelled"); self.calibrationRun = nil }
-        calibrationWindow?.close(); calibrationWindow = nil; calibrationView = nil; calibrationPoints = []
-        displayTicker?.stop(); displayTicker = nil
-        for event in engine.cancel() { try? poster?.post(event) }
-        source.stop(deviceDisconnected: deviceDisconnected); nativeMouseFilter?.stop(); nativeMouseFilter = nil
-        zoomObserver?.stop(); zoomObserver = nil
-        poster = nil; enabled = false; previousContacts = []
-        returnGeneration += 1; pointerAnchor = nil
-        status.button?.title = "Touch"
     }
     func handle(_ frame: TouchFrame) {
         diagnostic?.record(frame)
@@ -322,135 +278,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.pointerAnchor = nil
         }
     }
-    func process(_ frame: TouchFrame) {
-        let before = engine.diagnosticState
-        let events = engine.advance(frame)
-        diagnostic?.transition(time: frame.time, before: before, after: engine.diagnosticState)
-        for event in events {
-            switch event {
-            case .move: break
-            case .gestureLocation(let point):
-                if let bounds = poster?.displayBounds {
-                    engine.zoom.window = WindowLookup.window(at: CGPoint(x: bounds.minX + point.x * bounds.width, y: bounds.minY + point.y * bounds.height))
-                    engine.zoom.screenZoomed = ScreenZoom.isZoomedIn
-                }
-            case .buttonDown(_, let button, let count):
-                view?.label = button == 1 ? "Right-click" : (count > 1 ? "Double-click / drag" : "Click / drag")
-            case .buttonUp: break
-            case .scroll, .scrollEnd: view?.label = "Two-finger scroll"
-            case .momentum, .momentumEnd: view?.label = "Scroll momentum"
-            case .magnify, .gestureEnd: view?.label = "Pinch zoom"
-            case .systemSwipe(let direction): view?.label = "System swipe \(direction)"
-            }
-            do { try poster?.post(event) }
-            catch PostingError.unsupportedGesture { view?.label = "Gesture recognised; posting is not supported yet" }
-            catch { fail(error) }
-        }
-    }
-    func fail(_ error: Error) { disable(); message("Touch input stopped: \(error)") }
-    func message(_ text: String) { let alert = NSAlert(); alert.messageText = "mac-touch"; alert.informativeText = text; alert.runModal() }
-    @objc func calibrate() {
-        guard enabled, let screen = targetScreen() else { message("Turn touch on and select its display before calibration."); return }
-        for event in engine.cancel() { try? poster?.post(event) }
-        waitingForLift = !previousContacts.isEmpty
-        calibrationAwaitingFinalLift = false
-        previousContacts = []; calibrationPoints = []; calibrationSampler = CalibrationSampler()
-        if let calibrationRun { try? calibrationRun.finish(result: "restarted"); self.calibrationRun = nil }
-        guard let displayID = screenID(screen) else { message("Could not identify the calibration display."); return }
-        do { calibrationRun = try CalibrationRun(screen: screen, displayID: displayID, points: calibrationTargets, testRun: testDefaultsDomain != nil) }
-        catch { message("Could not create the calibration diagnostic: \(error)"); return }
-        let w = NSWindow(contentRect: screen.frame, styleMask: [.borderless], backing: .buffered, defer: false, screen: screen)
-        w.level = .floating; w.isReleasedWhenClosed = false; w.setFrame(screen.frame, display: true)
-        let v = TouchView(frame: NSRect(origin: .zero, size: screen.frame.size)); v.label = "Target 1 of 5: tap the red ring, then lift"; v.target = calibrationTargets[0]; v.calibrationTargets = calibrationTargets
-        w.contentView = v; calibrationView = v; calibrationWindow = w
-        w.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
-        resetCalibrationTimer()
-    }
-    func resetCalibrationTimer() {
-        calibrationTimer?.invalidate()
-        calibrationTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: false) { [weak self] _ in
-            guard let self, self.calibrationWindow != nil else { return }
-            try? self.calibrationRun?.finish(result: "rejected: timeout"); self.calibrationRun = nil
-            self.calibrationWindow?.close(); self.calibrationWindow = nil; self.calibrationView = nil; self.calibrationPoints = []
-            self.message("Calibration timed out. Try again when ready.")
-        }
-    }
-    @objc func resetCalibration() {
-        guard let profile, let screen = targetScreen(), let id = screenID(screen) else {
-            message("Turn touch on and select its display before resetting calibration."); return
-        }
-        defaults.removeObject(forKey: "calibration-\(profile.vendorID)-\(profile.productID)-\(displayIdentity(id))")
-        calibration = .identity
-        message("Calibration reset for this display.")
-    }
-    func handleCalibration(_ frame: TouchFrame) {
-        calibrationView?.contacts = frame.contacts
-        guard calibrationPoints.count < calibrationTargets.count else { return }
-        calibrationRun?.record(frame, target: calibrationPoints.count)
-        if waitingForLift {
-            if frame.contacts.isEmpty { waitingForLift = false }
-            return
-        }
-        guard calibrationSampler.append(frame), let point = calibrationSampler.median else { return }
-        let contactID = calibrationSampler.contactID
-        calibrationSampler = CalibrationSampler()
-        waitingForLift = !frame.contacts.isEmpty
-        do { try calibrationRun?.finishTarget(index: calibrationPoints.count, id: contactID, median: point) }
-        catch {
-            try? calibrationRun?.finish(result: "rejected: diagnostic write failed: \(error)"); calibrationRun = nil
-            calibrationTimer?.invalidate(); calibrationTimer = nil
-            calibrationWindow?.close(); calibrationWindow = nil; calibrationView = nil; calibrationPoints = []
-            message("Could not save the calibration diagnostic; previous calibration remains active."); return
-        }
-        calibrationPoints.append(point)
-        if calibrationPoints.count < calibrationTargets.count {
-            calibrationView?.label = "Target \(calibrationPoints.count + 1) of 5: tap the red ring, then lift"
-            calibrationView?.target = calibrationTargets[calibrationPoints.count]
-            resetCalibrationTimer(); return
-        }
-        calibrationTimer?.invalidate(); calibrationTimer = nil
-        do {
-            let result = try Calibration.robustFit(device: calibrationPoints, display: calibrationTargets)
-            try calibrationRun?.finish(result: "accepted", fit: result.calibration, droppedIndex: result.droppedIndex)
-            calibrationRun = nil
-            if let profile, let screen = targetScreen(), let id = screenID(screen), let data = try? JSONEncoder().encode(result.calibration) {
-                defaults.set(data, forKey: "calibration-\(profile.vendorID)-\(profile.productID)-\(displayIdentity(id))")
-            }
-            calibration = result.calibration
-            calibrationWindow?.close(); calibrationWindow = nil; calibrationView = nil; calibrationPoints = []
-            previousContacts = []; calibrationAwaitingFinalLift = waitingForLift
-        } catch {
-            try? calibrationRun?.finish(result: "rejected: \(error)"); calibrationRun = nil
-            calibrationWindow?.close(); calibrationWindow = nil; calibrationView = nil; calibrationPoints = []
-            calibrationAwaitingFinalLift = waitingForLift
-            message("Calibration was rejected because the touches did not match the targets. The previous calibration is still active.")
-        }
-    }
-    func runCalibrationSelfTest(path: String) {
-        guard let screen = NSScreen.main, let id = screenID(screen) else { exit(1) }
-        selectedDisplay = id; enabled = true
-        func simulate(offset: Bool) -> (Calibration, [Int]) {
-            calibration = .identity
-            calibrate()
-            var counts: [Int] = []
-            for (index, target) in calibrationTargets.enumerated() {
-                let raw = offset ? Point(x: 0.1 + 0.8 * target.x, y: 0.1 + 0.8 * target.y) : target
-                handle(TouchFrame(time: Double(index), contacts: [Contact(id: 1, position: raw)]))
-                handle(TouchFrame(time: Double(index) + 0.1, contacts: []))
-                counts.append(calibrationPoints.count)
-            }
-            return (calibration, counts)
-        }
-        let (exact, exactCounts) = simulate(offset: false)
-        let (offset, offsetCounts) = simulate(offset: true)
-        let exactSample = exact.map(Point(x: 0.3, y: 0.7))
-        let offsetSample = offset.map(Point(x: 0.3, y: 0.7))
-        let passed = exactCounts == [1, 2, 3, 4, 0] && offsetCounts == [1, 2, 3, 4, 0] && calibrationWindow == nil && !calibrationAwaitingFinalLift && abs(exactSample.x - 0.3) < 1e-6 && abs(exactSample.y - 0.7) < 1e-6 && abs(offsetSample.x - 0.25) < 1e-6 && abs(offsetSample.y - 0.75) < 1e-6
-        let result: [String: Any] = ["passed": passed, "exactCounts": exactCounts, "offsetCounts": offsetCounts, "exactX": exactSample.x, "exactY": exactSample.y, "offsetX": offsetSample.x, "offsetY": offsetSample.y, "isolatedDefaults": testDefaultsDomain != nil]
-        guard let data = try? JSONSerialization.data(withJSONObject: result, options: [.prettyPrinted, .sortedKeys]) else { exit(1) }
-        do { try data.write(to: URL(fileURLWithPath: path)) } catch { exit(1) }
-        NSApp.terminate(nil)
-    }
     @objc func showTest() {
         if window == nil {
             let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 480), styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
@@ -472,8 +299,10 @@ let app = NSApplication.shared
 let terminateSignal = quitOnTerminateSignal()
 // Replay never opens the HID device, so it can run alongside the live app.
 let isReplay = (CommandLine.arguments.count == 3 || CommandLine.arguments.count == 5) && CommandLine.arguments[1] == "--replay-touch"
-let instance = isReplay ? nil : SingleInstance()
-if !isReplay && instance == nil {
+// The panel snapshot only draws a window, so it can run beside the live app.
+let isPanelSnapshot = CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--permission-panel-snapshot"
+let instance = isReplay || isPanelSnapshot ? nil : SingleInstance()
+if !isReplay && !isPanelSnapshot && instance == nil {
     let alert = NSAlert(); alert.messageText = "mac-touch is already running"
     alert.informativeText = "Quit the running mac-touch before starting another instance or recording a diagnostic."
     alert.runModal(); exit(1)

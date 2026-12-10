@@ -5,7 +5,8 @@ import MacTouchOutput
 /// Writes the app's own permission state as JSON, then exits. A status check must be
 /// launched through LaunchServices (open), or macOS attributes it to the launching terminal.
 func writePermissionStatus(to path: String) -> Never {
-    let result: [String: Any] = ["accessibility": EventPoster.accessibilityGranted, "inputMonitoring": CGPreflightListenEventAccess()]
+    let probe = PermissionProbe.snapshot
+    let result: [String: Any] = ["accessibility": probe.accessibility, "inputMonitoring": probe.inputMonitoring, "inputMonitoringPreflight": CGPreflightListenEventAccess()]
     guard let data = try? JSONSerialization.data(withJSONObject: result, options: [.sortedKeys]) else { exit(1) }
     do { try data.write(to: URL(fileURLWithPath: path)) } catch { exit(1) }
     exit(0)
