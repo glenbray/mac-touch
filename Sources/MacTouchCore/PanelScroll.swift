@@ -23,6 +23,7 @@ struct PanelScroll {
     private var emptySince: Double?
     private var lastScroll = -Double.infinity
     private var pinchConfirmations = 0
+    private var firstOrigin: (Int, Point)?
     private var firstMove: Double?
     private var movedTogether = false
     private var sentInPair = Point(x: 0, y: 0)
@@ -58,7 +59,7 @@ struct PanelScroll {
     private func scale(_ a: Point, _ n: Double) -> Point { Point(x: a.x * n, y: a.y * n) }
 
     /// `landed` is when the first finger of this touch came down, which can be before the pair was reported.
-    mutating func advance(_ frame: TouchFrame, landed: Double? = nil) -> [GestureEvent] {
+    mutating func advance(_ frame: TouchFrame, landed: Double? = nil, firstOrigin: (Int, Point)? = nil) -> [GestureEvent] {
         if frame.isTimer { return tick(frame.time, contacts: frame.contacts) }
         var events: [GestureEvent] = []
         if coast != nil && !frame.contacts.isEmpty {
@@ -73,7 +74,7 @@ struct PanelScroll {
         }
         if !tracking && frame.contacts.count == 2 {
             tracking = true; finalizing = false; pairStart = frame.time; lastActivity = frame.time; firstTouch = landed ?? frame.time
-            lastBoth = frame.time
+            lastBoth = frame.time; self.firstOrigin = firstOrigin
             decision = .undecided; fingers = [:]; pinchConfirmations = 0; liftPinchConfirmations = 0
             firstMove = nil; movedTogether = false; sentInPair = Point(x: 0, y: 0); travel.start(at: frame.time - 1.0 / 60)
             uncommitted = Point(x: 0, y: 0); represented = Point(x: 0, y: 0); coherentMotion = false
@@ -142,7 +143,19 @@ struct PanelScroll {
                 let separation = abs(distanceNow - previousDistance)
                 let balanced = da >= 0.1 && db >= 0.1 && small >= big * 0.2 && separation >= 0.2
                 let uneven = da >= 1 && db >= 1 && small >= big * 0.08 && separation >= 3
-                let pinch = (balanced || uneven) && dot(a, b) < -0.5 * da * db
+                // Keep pre-pair movement as pinch evidence only. Scroll travel still
+                // starts at the first report containing both contacts.
+                let early = self.firstOrigin.flatMap { id, origin -> Point? in
+                    guard let finger = fingers[id] else { return nil }
+                    return minus(finger.current, origin)
+                }
+                let partner = self.firstOrigin.flatMap { id, _ in fingers.first { $0.key != id }.map { minus($0.value.current, $0.value.origin) } }
+                let earlyPinch: Bool
+                if let early, let partner {
+                    let e = distance(early), p = distance(partner)
+                    earlyPinch = e >= 1 && p >= 1 && min(e, p) >= max(e, p) * 0.08 && separation >= 3 && dot(early, partner) < -0.85 * e * p
+                } else { earlyPinch = false }
+                let pinch = ((balanced || uneven) && dot(a, b) < -0.5 * da * db) || earlyPinch
                 pinchConfirmations = pinch ? pinchConfirmations + 1 : 0
                 // The panel can reveal the weaker finger in just two reports,
                 // immediately before its partner lifts. Require nearly opposite

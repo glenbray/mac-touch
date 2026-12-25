@@ -2,6 +2,24 @@ import XCTest
 @testable import MacTouchCore
 
 final class SlowPinchTests: XCTestCase {
+    func testFirstSqueezeWhenSecondFingerLandsAfterFirstMoves() {
+        var engine = GestureEngine(), events: [GestureEvent] = []
+        func frame(_ time: Double, _ positions: [(Int, Double)]) -> TouchFrame {
+            TouchFrame(time: time, contacts: positions.map { Contact(id: $0.0, position: Point(x: $0.1, y: 0.5)) }, lifts: [])
+        }
+        events += engine.advance(frame(0, [(0, 0.4)]))
+        events += engine.advance(frame(0.04, [(0, 0.405)]))
+        events += engine.advance(frame(0.08, [(0, 0.405), (1, 0.6)]))
+        for step in 1...20 {
+            let time = 0.08 + Double(step) * 0.01
+            let input = frame(time, [(0, 0.405), (1, 0.6 - Double(step) * 0.001)])
+            events += engine.advance(input)
+            events += engine.advance(TouchFrame(time: time + 0.001, contacts: input.contacts, isTimer: true))
+        }
+        let zoom = events.reduce(1.0) { if case let .magnify(amount) = $1 { return $0 * (1 + amount) }; return $0 }
+        XCTAssertLessThan(zoom, 0.95)
+        XCTAssertFalse(events.contains { if case .scroll = $0 { return true }; return false })
+    }
     func testUnevenSqueezeAndSpread() {
         for duration in [0.4, 2.0] {
             for direction in [-1.0, 1.0] {

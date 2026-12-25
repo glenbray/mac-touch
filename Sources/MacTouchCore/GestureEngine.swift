@@ -91,10 +91,11 @@ public struct GestureEngine {
         }
         if sessionPeak <= 2 && ((frame.isTimer && (panel.engaged || sessionPeak == 2)) || (panelFrame && (panel.engaged || sessionPeak == 2))) {
             if frame.contacts.count == 2 { suppressSingleUntilLift = false }
+            let firstOrigin: (Int, Point)? = !panel.engaged && mode == .single ? dragID.map { ($0, start) } : nil
             let reset = !panel.engaged && frame.contacts.count == 2 ? cancel() : []
             // PanelScroll suppresses ambiguous frozen pairs during and shortly
             // after scrolling, but permits a deliberate two-finger tap at rest.
-            return reset + panel.advance(frame, landed: sessionStart)
+            return reset + panel.advance(frame, landed: sessionStart, firstOrigin: firstOrigin)
         }
         if frame.lifts != nil && frame.contacts.count == 1 && mode == .idle && panel.inQuietPeriod(at: frame.time) { suppressSingleUntilLift = true }
         if suppressSingleUntilLift {
